@@ -1,0 +1,37 @@
+.loop-page .loop-question, .loop-fields input, .loop-actions input {
+  background: #fafbf9; border: 1px solid #d5dad5; border-radius: 6px; color: var(--mm-ink);
+  min-width: 0; width: 100%; padding: 8px 10px; font: inherit; height: 37px;
+}
+.loop-page .loop-question { padding: 12px 14px; font-size: 15px; height: 48px; }
+.loop-page input:focus-visible { outline: 2px solid var(--mm-accent); }
+.loop-page .loop-options, .loop-actions, .loop-tabs { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.loop-options { font-size: 12px; }
+.loop-options input { accent-color: #15715a; vertical-align: middle; }
+.loop-options details[open] { flex-basis: 100%; max-width: 650px; line-height: 1.7; }
+.loop-options + small { text-align: right; }
+.loop-actions:not(:empty) { padding: 12px; background: #f6f7f5; border-radius: 8px; }
+.loop-actions input { width: 76px; margin-left: 6px; }
+.loop-badge { border-radius: 12px; color: #14634f; background: #e5f3ec; padding: 4px 10px; font-size: 12px; }
+.loop-badge:is([data-status="approval"],[data-status="paused"],[data-status="failed"]) { background: #fff5df; color: #844710; }
+.loop-track { display: flex; gap: 4px; }
+.loop-track span { height: 4px; background: #e9eeea; flex: 1; border-radius: 3px; }
+.loop-track span[data-filled="true"] { background: #218264; }
+.loop-page .loop-warn { color: #935116; display: block; }
+.loop-tabs { border-bottom: 1px solid var(--mm-rule); }
+.loop-tabs button { cursor: pointer; color: var(--mm-muted); padding: 6px 0; border-bottom: 2px solid transparent; }
+.loop-tabs button[aria-pressed="true"] { border-color: var(--mm-ink); color: var(--mm-ink); font-weight: 600; }
+.loop-tabs button:disabled { cursor: default; opacity: .5; }
+.loop-metrics { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 12px; }
+.loop-metrics > div { padding: 10px 14px; background: #f6f8f7; border-radius: 8px; }
+.loop-metrics > div:last-child { background: #edf5f1; }
+.loop-metrics strong { display: block; font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.loop-table { white-space: nowrap; font-size: 13px; }
+.loop-table td { padding: 8px; }
+.loop-table tr[data-selected="true"] { color: #105940; background: #edf5f1; }
+.loop-table tfoot { font-weight: 600; }
+@container research (max-width: 680px) {
+  .loop-metrics { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .loop-metrics > div:first-child { grid-column: 1/-1; }
+  .loop-metrics strong { font-size: 16px; }
+  .loop-options + small { text-align: left; }
+}

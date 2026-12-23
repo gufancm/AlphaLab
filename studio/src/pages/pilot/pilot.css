@@ -1,0 +1,139 @@
+.pv .lab-card {
+  min-width: 0;
+}
+.pv .team-meta > small {
+  text-align: right;
+}
+.pv small {
+  display: block;
+  line-height: 1.7;
+}
+.pv-link {
+  color: #15604b;
+  font-weight: 550;
+}
+.pv-grid,
+.pv-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.pv-wide {
+  grid-column: span 2;
+}
+.pv-grid label {
+  display: grid;
+  gap: 5px;
+  color: var(--mm-muted);
+  font-size: 12px;
+}
+.pv input:not([type="checkbox"]),
+.pv select {
+  border: 1px solid var(--mm-rule);
+  padding: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 7px;
+  color: var(--mm-ink);
+  font-size: 13px;
+  background-color: var(--mm-paper);
+}
+.pv input[type="checkbox"] {
+  accent-color: #14765a;
+  vertical-align: middle;
+}
+.pv .pv-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pv-row select:first-child,
+.pv-row input:not([type="checkbox"]) {
+  flex: 1 1 155px;
+}
+.pv .pv-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.pv-stats > div {
+  padding: 12px;
+  background: #f5f7f5;
+  border-radius: 8px;
+}
+.pv-stats > div:first-child {
+  color: #145642;
+  background: #e7f3ed;
+}
+.pv .pv-stats strong {
+  font: 600 clamp(15px, 2cqi, 21px) / 1.6 var(--mm-mono);
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+.pv-result {
+  padding: 12px 0;
+  border-top: 1px solid var(--mm-rule-soft);
+  overflow-wrap: anywhere;
+}
+.pv-result p {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+.pv fieldset:disabled {
+  opacity: 0.75;
+}
+.pv details p {
+  margin: 8px 0;
+}
+.pv-flow {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--mm-muted);
+}
+.pv-flow button {
+  flex: 1 1 90px;
+  border: 1px solid var(--mm-rule);
+  border-radius: 7px;
+  padding: 9px;
+  text-align: left;
+  cursor: pointer;
+}
+.pv-flow button[data-state="active"] {
+  border-color: #168066;
+  color: #165841;
+}
+.pv-flow button[data-state="done"] {
+  background: #edf5f1;
+  border-color: transparent;
+  color: #165841;
+}
+.pv-flow button[data-state="fail"] {
+  background: #fff0e0;
+  color: #9e3f0d;
+}
+.pv-flow small {
+  display: block;
+}
+@container research (max-width: 800px) {
+  .pv .pv-stats,
+  .pv-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container research (max-width: 450px) {
+  .pv-grid {
+    grid-template-columns: 1fr;
+  }
+  .pv-wide {
+    grid-column: auto;
+  }
+  .pv .team-meta > small {
+    text-align: left;
+  }
+  .pv .loop-tabs {
+    gap: 10px;
+  }
+}

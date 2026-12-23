@@ -1,0 +1,31 @@
+.lab { container: research / inline-size; padding: 22px; }
+.lab h1 { font-size: 23px; font-weight: 650; letter-spacing: -0.02em; }
+.lab h2 { font-size: 17px; font-weight: 600; }
+.lab h3 { font-size: 14px; font-weight: 600; }
+.lab small, .lab details, .lab-metric span { color: var(--mm-muted); font-size: 12px; }
+.lab summary { cursor: pointer; }
+.lab details p { margin-top: 6px; overflow-wrap: anywhere; }
+.lab-card { padding: 20px; border: 1px solid var(--mm-rule); border-radius: 14px; background: var(--mm-paper); }
+.lab-controls { display: grid; grid-template-columns: 1.55fr 1.15fr 1fr 1fr auto; gap: 12px; align-items: end; }
+.lab-controls label { display: grid; gap: 5px; color: var(--mm-muted); font-size: 12px; }
+.lab-controls select { padding: 7px 10px; min-width: 0; width: 100%; height: 37px; border: 1px solid var(--mm-rule); border-radius: 6px; color: var(--mm-ink); font-size: 13px; }
+.lab-controls .mm-btn { height: 37px; border-radius: 6px; padding-inline: 18px; }
+.lab-verdict { background: #ebf4ef; color: #16614b; padding: 10px 14px; border-radius: 7px; }
+.lab-verdict[data-warning=true] { background: #fff5df; color: #844710; }
+.lab-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lab-metric { font-variant-numeric: tabular-nums; border-left: 3px solid #14765a; padding: 4px 14px; }
+.lab-metric + .lab-metric { border-color: #c26052; }
+.lab-metric b { font-size: 25px; letter-spacing: -0.025em; }
+.lab-trace { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 11px; color: var(--mm-muted); }
+.lab-history { width: 100%; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; padding: 12px 0; cursor: pointer; border-bottom: 1px solid var(--mm-rule-soft); }
+.lab-history:hover { color: var(--mm-accent); }
+@container research (max-width: 680px) {
+  .lab-card { padding: 14px; }
+  .lab-controls { grid-template-columns: 1.4fr 1fr; gap: 8px; }
+  .lab-controls .mm-btn { grid-column: 1/-1; }
+  .lab-metric { padding: 2px 8px; }
+}
+@container research (max-width: 420px) {
+  .lab-metrics, .lab-controls { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) { .lab { padding: 14px 6px; } }

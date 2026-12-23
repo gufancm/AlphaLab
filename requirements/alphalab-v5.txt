@@ -1,0 +1,5 @@
+# Optional worker and database adapters. The default installation needs none of these.
+celery[redis]>=5.4,<6
+psycopg[binary]>=3.2,<4
+pgvector>=0.3,<1
+langfuse>=3.5,<4

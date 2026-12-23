@@ -1,0 +1,162 @@
+"""V5 Studio endpoints. All mutations require an explicit POST and validated input."""
+
+import json
+import os
+from typing import TypeVar
+
+from flask import Blueprint, Response, jsonify, request
+from pydantic import Field, ValidationError
+
+from rdagent.log.server.lab_api import current_snapshot
+from rdagent.log.server.loop.api import database
+from rdagent.log.server.loop.store import Conflict, Store
+from rdagent.log.server.team.plans import Contract, ResearchError
+
+from . import analytics, paper, records, retrieval, scheduler, validation
+
+pilot = Blueprint("pilot", __name__, url_prefix="/studio/pilot")
+T = TypeVar("T", bound=Contract)
+
+
+class Toggle(Contract):
+    revision: int = Field(ge=1)
+    enabled: bool
+
+
+def parse(schema: type[T]) -> T:
+    request.max_content_length = 300000
+    return schema.model_validate(request.get_json(silent=True))
+
+
+@pilot.errorhandler(ResearchError)
+def error(exc: ResearchError) -> tuple[Response, int]:
+    return jsonify(error=str(exc)), 409 if isinstance(exc, Conflict) else 422
+
+
+@pilot.errorhandler(ValidationError)
+def invalid(_: ValidationError) -> tuple[Response, int]:
+    return jsonify(error="请检查参数、数据范围和记录编号。"), 400
+
+
+def finished(store: Store) -> list[dict]:
+    with store.connection() as db:
+        jobs = [
+            json.loads(row[0])
+            for row in db.execute(
+                """SELECT data FROM jobs WHERE json_extract(data,'$.status')='completed'
+                ORDER BY updated DESC LIMIT 50"""
+            )
+        ]
+    return [
+        dict(
+            id=j["id"],
+            question=j["query"]["question"],
+            mode=j["query"]["mode"],
+            created=j["created"],
+            label=j["rows"][j["best"] - 1]["label"],
+            universe=j["query"]["universe"],
+            best=j["best"],
+        )
+        for j in jobs
+    ]
+
+
+@pilot.get("")
+def index() -> Response:
+    store = database()
+    accounts = [
+        {k: a[k] for k in ("id", "label", "asof", "status", "universe", "version")}
+        for a in records.recent(store, "account")
+    ]
+    docs = [
+        {k: d[k] for k in ("id", "title", "kind", "enabled", "revision")} for d in records.recent(store, "doc", 200)
+    ]
+    plans = records.recent(store, "schedule")
+    for item in plans:
+        if item["latest"]:
+            item["status"] = store.get(item["latest"])["status"]
+    return jsonify(
+        accounts=accounts,
+        docs=docs,
+        jobs=finished(store),
+        schedules=plans,
+        evaluation=analytics.evaluation(store),
+        db="PostgreSQL" if store.dsn else "SQLite",
+        queue="Celery" if os.getenv("ALPHALAB_REDIS_URL") else "ThreadPool",
+        embed=retrieval.configured("EMBED"),
+        rerank=retrieval.configured("RERANK"),
+    )
+
+
+@pilot.get("/accounts/<uid>")
+def detail(uid: str) -> Response:
+    return jsonify(records.find(database(), "account", uid))
+
+
+@pilot.post("/accounts")
+def open_book() -> tuple[Response, int]:
+    req = parse(paper.Account)
+    store = database()
+    snapshot = current_snapshot(store.get(req.job)["query"]["universe"])
+    return jsonify(paper.open_account(store, req, snapshot["id"] if snapshot else None)), 201
+
+
+@pilot.post("/accounts/<uid>")
+def update_book(uid: str) -> Response:
+    cmd = parse(paper.Command)
+    store = database()
+    snapshot = current_snapshot(records.find(store, "account", uid)["universe"])
+    return jsonify(paper.operate(store, uid, cmd, snapshot["id"] if snapshot else None))
+
+
+@pilot.get("/validation/<uid>")
+def validate(uid: str) -> Response:
+    store = database()
+    return jsonify(validation.walk_forward(store, store.get(uid)))
+
+
+@pilot.post("/documents")
+def upload() -> tuple[Response, int]:
+    if request.mimetype == "multipart/form-data":
+        request.max_content_length = 3_100_000
+        file = request.files.get("file")
+        if not file:
+            raise ResearchError("请选择有效文档。")
+        text = retrieval.document_text(file.filename or "", file.read(3_000_001))
+        doc = retrieval.Document(
+            title=request.form.get("title") or file.filename, kind=request.form.get("kind"), text=text
+        )
+    else:
+        doc = parse(retrieval.Document)
+    return jsonify(retrieval.add_document(database(), doc)), 201
+
+
+@pilot.post("/documents/<uid>")
+def toggle(uid: str) -> Response:
+    cmd = parse(Toggle)
+    store = database()
+    item = records.find(store, "doc", uid)
+    item["enabled"] = cmd.enabled
+    return jsonify(records.change(store, "doc", item, cmd.revision))
+
+
+@pilot.post("/search")
+def search() -> Response:
+    return jsonify(retrieval.search(database(), parse(retrieval.Search)))
+
+
+@pilot.post("/schedules")
+def schedule() -> tuple[Response, int]:
+    return jsonify(scheduler.create(database(), parse(scheduler.Schedule))), 201
+
+
+@pilot.post("/schedules/<uid>")
+def update_schedule(uid: str) -> Response:
+    cmd = parse(scheduler.ScheduleAction)
+    store = database()
+    item = records.find(store, "schedule", uid)
+    if item["revision"] != cmd.revision:
+        raise Conflict("计划已更新。请刷新后重试。")
+    if cmd.action == "run":
+        return jsonify(scheduler.trigger(store, item, scheduler.local_time().date().isoformat(), manual=True))
+    return jsonify(records.change(store, "schedule", item | {"enabled": cmd.action == "enable"}, cmd.revision))
