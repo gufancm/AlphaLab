@@ -10,9 +10,10 @@ from pydantic import Field, ValidationError
 from rdagent.log.server.lab_api import current_snapshot
 from rdagent.log.server.loop.api import database
 from rdagent.log.server.loop.store import Conflict, Store
+from rdagent.log.server.screener.evidence import index_history
 from rdagent.log.server.team.plans import Contract, ResearchError
 
-from . import analytics, paper, records, retrieval, scheduler, validation
+from . import analytics, paper, records, retrieval, scheduler, spot, validation
 
 pilot = Blueprint("pilot", __name__, url_prefix="/studio/pilot")
 T = TypeVar("T", bound=Contract)
@@ -90,7 +91,46 @@ def index() -> Response:
 
 @pilot.get("/accounts/<uid>")
 def detail(uid: str) -> Response:
-    return jsonify(records.find(database(), "account", uid))
+    book = records.find(database(), "account", uid)
+    if request.args.get("estimate") != "1":
+        return jsonify(book)
+    group = (book.get("selection") or {}).get("group")
+    store = database()
+    history = index_history(store.root)
+    if not group:
+        return jsonify(spot.valuation(book, history=history))
+    books = {arm: book if key == uid else records.find(store, "account", key) for arm, key in group.items()}
+    codes = sorted({code for b in books.values() for code in b["positions"]})
+    ticks = {}
+    if codes and spot.session(spot.clock()):
+        try:
+            spot.check_day(book["asof"])
+            ticks = spot.quotes([*codes, "SH000300"])
+        except ResearchError:
+            pass
+    summaries = []
+    selected = book
+    for arm in ("A", "B", "C"):
+        item = books[arm]
+        marked = spot.valuation(item, ticks if item["asof"] == book["asof"] else {}, history=history)
+        if item["id"] == uid:
+            selected = marked
+        summaries.append(
+            dict(
+                arm=arm,
+                id=item["id"],
+                asof=item["asof"],
+                status=item["status"],
+                held=len(item["positions"]),
+                equity=marked["estimate"]["equity"],
+                note=marked["estimate"]["note"],
+                capital=item["config"]["capital"],
+                fees=item["fees"],
+                max_dd=max(row["drawdown"] for row in item["curve"]),
+                exits=sum(o["side"] == "sell" for o in item["orders"]),
+            )
+        )
+    return jsonify(selected | dict(comparison=summaries))
 
 
 @pilot.post("/accounts")

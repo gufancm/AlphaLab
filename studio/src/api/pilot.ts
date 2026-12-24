@@ -1,7 +1,7 @@
 import { api } from "./studio";
 
 export type Kind = "reference" | "research" | "code";
-export type Action = "advance" | "sync" | "pause" | "resume" | "archive";
+export type Action = "enter" | "advance" | "sync" | "pause" | "resume" | "archive";
 export interface Citation {
   id: string;
   title: string;
@@ -84,9 +84,95 @@ export interface Config {
   start: "replay" | "forward";
   auto: boolean;
 }
+export interface Evidence {
+  industry20?: number;
+  ret20?: number;
+  vol20?: number;
+  ma20_gap?: number;
+  rsi14?: number;
+  macd_hist_pct?: number;
+  volume_ratio?: number;
+  roe?: number;
+  growth?: number;
+  revenue?: number;
+  operating_cash?: number;
+  debt_pct?: number;
+  pe?: number;
+  pb?: number;
+  pe_percentile?: number;
+  valuation_day?: string;
+  notice_flags?: number;
+  negative_news?: number;
+  positive_news?: number;
+  flags: string[];
+  links?: { url: string; title: string; day: string }[];
+}
+type Market = { regime: string; breadth20: number | null; median20: number | null };
+export interface Review {
+  at: string;
+  asof: string;
+  model: string;
+  market: Market;
+  run: string;
+  rows: Record<
+    string,
+    { action: "hold" | "watch" | "sell"; reason: string; trigger: string; pnl: number; live: boolean; flags: string[] }
+  >;
+}
 export interface Account extends Summary {
+  reviews?: Review[];
+  comparison?: {
+    id: string;
+    arm: "A" | "B" | "C";
+    held: number;
+    asof: string;
+    status: string;
+    equity: number;
+    note: string;
+    capital: number;
+    fees: number;
+    max_dd: number;
+    exits: number;
+  }[];
   revision: number;
-  config: Config;
+  config: Omit<Config, "job"> & { job: string | null };
+  entered_at?: string;
+  estimate?: {
+    index_return: number | null;
+    equity: number;
+    marks: Record<string, number>;
+    note: string;
+    floating: number;
+    realized: number;
+    market_day: string;
+    session: boolean;
+  };
+  selection?: {
+    mode: "model" | "rules" | "manual" | "v7";
+    market?: Market;
+    veto?: number;
+    analysed_at?: string;
+    execution?: "now" | "close";
+    entry_error?: string;
+    max_price_fen?: number | null;
+    model: string | null;
+    date: string;
+    pool: number;
+    period: string | null;
+    items: {
+      symbol: string;
+      name: string;
+      industry: string;
+      close_fen?: number | null;
+      score?: number;
+      reason?: string;
+      exit_if?: string;
+      evidence?: Evidence;
+      focus?: "momentum" | "quality" | "low_vol";
+      rank: number;
+      breakdown?: Record<string, number>;
+    }[];
+  } | null;
   cash: number;
   remaining: number;
   blocked: number;
@@ -100,6 +186,10 @@ export interface Account extends Summary {
     side: "buy" | "sell";
     units: number;
     price: number | null;
+    realized?: number;
+    quote_fen?: number | null;
+    quote_at?: string | null;
+    close_fen?: number | null;
     fee: number;
     reason: string;
   }[];
@@ -117,7 +207,7 @@ export interface Fold {
 
 const base = "/studio/pilot";
 export const index = () => api<Index>(base);
-export const load = (id: string) => api<Account>(base + "/accounts/" + id);
+export const load = (id: string) => api<Account>(base + "/accounts/" + id + "?estimate=1");
 export const open = (config: Config) => api<Account>(base + "/accounts", config);
 export const control = (account: Account, action: Action, sessions = 1) =>
   api<Account>(base + "/accounts/" + account.id, { revision: account.revision, action, sessions });
@@ -136,3 +226,6 @@ export const pct = (v: number) => (v * 100).toFixed(2) + "%";
 export const money = (v: number) => v.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const unitCurve = (a: Account, field: "equity" | "benchmark") =>
   a.curve.map<[string, number]>((r) => [r.date, r[field] / a.config.capital]);
+
+export const sell = (book: Account, symbol: string) =>
+  api<Account>(base + "/accounts/" + book.id, { action: "sell", symbol, revision: book.revision });

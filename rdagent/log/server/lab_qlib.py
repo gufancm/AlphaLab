@@ -52,7 +52,8 @@ def build(provider: Path, root: Path) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("provider", type=Path)
+    parser.add_argument("--root", type=Path)
     args = parser.parse_args()
     target = Path(__file__).resolve().parents[3] / "git_ignore_folder" / "alphalab"
-    result = build(args.provider, target)
+    result = build(args.provider, args.root or target)
     print({key: value for key, value in result.items() if key != "tickers"})

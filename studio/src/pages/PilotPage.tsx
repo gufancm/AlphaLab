@@ -1,3 +1,4 @@
+import { Automatic } from "./picks/Automatic";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import * as api from "../api/pilot";
@@ -14,6 +15,7 @@ const tabs = [t("模拟账户"), t("研究计划"), t("知识库"), t("评估中
 
 export function PilotPage() {
   const [params] = useSearchParams();
+  const requestedAccount = params.get("account") || undefined;
   const initial = params.get("job") ?? "";
   const [tab, setTab] = useState(0);
   const [data, setData] = useState<Index>();
@@ -37,17 +39,17 @@ export function PilotPage() {
     }
   }, []);
   useEffect(() => {
-    void reload();
+    void reload(requestedAccount);
     return () => {
       epoch.current++;
     };
-  }, [reload]);
+  }, [reload, requestedAccount]);
   const selectedId = selected?.id;
   useEffect(() => {
     if (busy || (!selected?.config.auto && tab !== 1)) return;
     const handle = setInterval(() => {
       if (!document.hidden) void reload(selectedId);
-    }, 30000);
+    }, 15000);
     return () => clearInterval(handle);
   }, [busy, selected?.config.auto, selectedId, tab, reload]);
   async function perform(task: () => Promise<void>) {
@@ -86,7 +88,7 @@ export function PilotPage() {
       <div className="mx-auto max-w-5xl space-y-4">
         <header className="team-meta">
           <h1>{t("模拟与监控")}</h1>
-          <small>AlphaLab 05　/　{t("仅模拟，不连接券商")}</small>
+          <small>AlphaLab 07　/　{t("仅模拟，不连接券商")}</small>
         </header>
         <div className="team-meta">
           <nav className="loop-tabs">
@@ -124,6 +126,13 @@ export function PilotPage() {
           <fieldset className="space-y-4 min-w-0" disabled={busy}>
             {tab === 0 && (
               <>
+                <Automatic
+                  disabled={busy}
+                  opened={(id) => {
+                    setCreate(false);
+                    void reload(id);
+                  }}
+                />
                 <div className="team-meta">
                   <Link className="pv-link" to="/loop">
                     ↗ {t("自主研究")}
@@ -136,7 +145,7 @@ export function PilotPage() {
                 </div>
                 {(create || !selected) && (
                   <section className="lab-card space-y-3">
-                    <h2>{t("新建模拟账户")}</h2>
+                    <h2>{"从已有研究创建模拟账户"}</h2>
                     <OpenBook
                       jobs={data.jobs}
                       initial={initial}
@@ -150,6 +159,7 @@ export function PilotPage() {
                     book={selected}
                     list={data.accounts}
                     select={(id) => bookAction(() => api.load(id))}
+                    sell={(symbol) => bookAction(() => api.sell(selected, symbol))}
                     act={(a, n) => bookAction(() => api.control(selected, a, n))}
                   />
                 )}

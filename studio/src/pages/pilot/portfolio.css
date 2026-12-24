@@ -1,0 +1,101 @@
+.pf {
+  display: grid;
+  gap: 16px;
+  font-size: 13px;
+  line-height: 1.65;
+  min-width: 0;
+}
+.pf-summary,
+.pf-header,
+.pf-exit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pf-summary {
+  padding: 12px;
+  background: #edf6f1;
+  border-radius: 9px;
+  color: #15543a;
+  font-variant-numeric: tabular-nums;
+}
+.pf article {
+  border-top: 1px solid #dae5de;
+  padding: 13px 0 6px;
+  margin-top: 9px;
+}
+.pf small,
+.pf dt {
+  color: #58695f;
+  font-size: 12px;
+}
+.pf p {
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+.pf summary,
+.pf a {
+  color: #126e50;
+  cursor: pointer;
+}
+.pf a {
+  display: block;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.pf-research dl,
+.pf-arms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.pf-research dl div,
+.pf-arms button {
+  background: #f6f9f7;
+  border-radius: 8px;
+  padding: 8px 12px;
+  text-align: left;
+}
+.pf-arms button {
+  border: 1px solid #dce5df;
+  cursor: pointer;
+}
+.pf-arms button[aria-pressed="true"] {
+  border-color: #19744f;
+  background: #ebf7ef;
+}
+.pf-arms strong,
+.pf-arms small {
+  display: block;
+}
+.pf-arms strong {
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
+}
+.pf-advice {
+  background: #eff6f2;
+  border-left: 3px solid #499773;
+  padding: 8px 12px;
+  margin-top: 9px;
+}
+.pf-advice[data-action="sell"],
+.pf-advice[data-action="watch"] {
+  border-color: #b36b2e;
+  background: #fff5e9;
+}
+.pf [role="alert"],
+.pf-watch,
+.pf-exit {
+  color: #974218;
+}
+.pf-exit {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.pf-exit button {
+  font-size: 12px;
+  padding: 5px 9px;
+}

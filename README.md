@@ -1,5 +1,7 @@
 # AlphaLab
 
+[V7.0 智能选股](http://127.0.0.1:19899/app/#/picks) · [多维选股、模拟卖出与对照实验](docs/alphalab-v6.md)
+
 [第五版模拟与监控](http://127.0.0.1:19899/app/#/pilot) · [知识库、假设探索、评估与定时研究](docs/alphalab-v5.md)
 
 [第四版自主研究](http://127.0.0.1:19899/app/#/loop) · [多轮实验、审批与留出验证](docs/alphalab-loop.md)

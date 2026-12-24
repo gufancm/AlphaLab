@@ -35,6 +35,8 @@ from rdagent.log.server.horizon_api import diagnostics
 from rdagent.log.server.lab_api import lab
 from rdagent.log.server.loop.api import loop
 from rdagent.log.server.pilot.api import pilot
+from rdagent.log.server.screener.api import picks
+from rdagent.log.server.screener.updates import launch as launch_updates
 from rdagent.log.server.pilot.scheduler import launch as launch_schedules
 from rdagent.log.server.team.api import team
 from rdagent.log.server.security import (
@@ -63,6 +65,7 @@ app.register_blueprint(lab)
 app.register_blueprint(team)
 app.register_blueprint(loop)
 app.register_blueprint(pilot)
+app.register_blueprint(picks)
 if UI_SETTING.cors_allowed_origins:
     CORS(app, origins=UI_SETTING.cors_allowed_origins, supports_credentials=True)
 app.config["UI_SERVER_PORT"] = 19899
@@ -1119,7 +1122,13 @@ def main(port: int = 19899, host: str = UI_SETTING.server_host) -> None:
     if UI_SETTING.load_legacy_pickle_traces:
         app.logger.warning("Loading legacy pickle traces. Only enable this for fully trusted trace directories.")
         _load_existing_traces(log_folder_path)
+    from rdagent.log.server.loop.api import database
+    from rdagent.log.server.screener.tasks import recover
+
+    with app.app_context():
+        recover(database())
     launch_schedules(app)
+    launch_updates(app)
     app.run(debug=False, host=host, port=port)
 
 

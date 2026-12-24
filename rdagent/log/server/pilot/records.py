@@ -44,3 +44,18 @@ def change(store: Store, kind: str, item: dict, revision: int) -> dict:
         if not result.rowcount:
             raise Conflict("记录已更新。请刷新后再试。")
     return updated
+
+
+def add_group(store: Store, books: dict[str, dict]) -> dict[str, dict]:
+    """Publish all three ledgers in one transaction or none."""
+    stamp = now()
+    group = {uid: book | dict(id=uid, created=stamp, revision=1) for uid, book in books.items()}
+    with store.connection(write=True) as db:
+        for uid, book in group.items():
+            saved = db.execute(
+                "INSERT INTO records(kind,id,updated,body) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+                ("account", uid, stamp, encode(book)),
+            )
+            if not saved.rowcount:
+                raise Conflict("模拟组已存在。")
+    return group

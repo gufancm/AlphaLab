@@ -1,3 +1,5 @@
+import { Portfolio } from "./Portfolio";
+import { factors } from "../../api/picks";
 import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -9,8 +11,10 @@ import { CurveOverlay } from "../../components/widgets";
 import { saveText } from "../../api/download";
 
 const states = { active: t("模拟中"), paused: t("已暂停"), archived: t("已归档") };
+const perShare = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", maximumFractionDigits: 6 });
+
 const fields = [
-  ["capital", t("初始资金（元）"), 10000, 100000000, 1000000],
+  ["capital", t("初始资金（元）"), 10000, 100000000, 10000],
   ["size", t("持仓上限"), 1, 30, 10],
   ["stop_pct", t("暂停回撤（%）"), 1, 60, 15],
   ["fee_bps", t("单边费用（bp）"), 0, 100, 10],
@@ -52,9 +56,14 @@ export function OpenBook({
   }
   return (
     <form className="space-y-3" onSubmit={onSubmit}>
+      <p className="lab-verdict">
+        这里的 V1、V2
+        表示同一次研究中试过的不同规则。系统先选出研究期表现较好的版本，再用没参与调参的历史行情检验。完成检验也可能亏损。直接用上方
+        AI 选股，无需选版本。
+      </p>
       <div className="pv-grid">
         <label className="pv-wide">
-          {t("选用已验证版本")}
+          {t("选择已做过历史检验的策略版本")}
           <select name="job" defaultValue={initial || jobs[0]?.id}>
             {jobs.map((j) => (
               <option key={j.id} value={j.id}>
@@ -66,8 +75,8 @@ export function OpenBook({
         <label>
           {t("起点")}
           <select value={start} onChange={(e) => setStart(e.target.value as typeof start)}>
-            <option value="replay">{t("留出期回放")}</option>
-            <option value="forward">{t("最新交易日")}</option>
+            <option value="replay">{t("回放预留的历史行情")}</option>
+            <option value="forward">{t("从最新交易日开始跟踪")}</option>
           </select>
         </label>
         {fields.map(([key, label, min, max, value]) => (
@@ -96,6 +105,9 @@ function Ledger({ book }: { book: Account }) {
   const [orders, setOrders] = useState(false);
   const [page, setPage] = useState(0);
   const positions = Object.entries(book.positions);
+  const spot = !!book.entered_at;
+  const adjusted = book.selection && !spot;
+  const capped = adjusted && book.selection?.max_price_fen;
   const rows = book.orders
     .slice()
     .reverse()
@@ -127,7 +139,16 @@ function Ledger({ book }: { book: Account }) {
             <>
               <thead>
                 <tr>
-                  {[t("日期"), t("代码"), t("方向"), t("数量"), t("成交价"), t("费用"), t("结果")].map((x) => (
+                  {[
+                    t("日期"),
+                    t("代码"),
+                    t("方向"),
+                    ...(spot ? ["报价时间", "市场报价"] : capped ? ["每股价格（含滑点）"] : []),
+                    adjusted ? "复权份额" : t("数量"),
+                    adjusted ? "复权成交价" : t("成交价"),
+                    t("费用"),
+                    t("结果"),
+                  ].map((x) => (
                     <th key={x}>{x}</th>
                   ))}
                 </tr>
@@ -138,10 +159,24 @@ function Ledger({ book }: { book: Account }) {
                     <td>{o.date}</td>
                     <td>{o.symbol}</td>
                     <td>{o.side === "buy" ? t("买入") : t("卖出")}</td>
+                    {spot ? (
+                      <>
+                        <td>{o.quote_at?.slice(11, 19) ?? "—"}</td>
+                        <td>{o.quote_fen ? perShare.format(o.quote_fen / 100) : "—"}</td>
+                      </>
+                    ) : capped ? (
+                      <td>
+                        {o.quote_fen != null
+                          ? perShare.format((o.quote_fen / 100) * (1 - book.config.slip_bps / 10000))
+                          : o.close_fen == null
+                            ? "—"
+                            : perShare.format((o.close_fen * (10000 + book.config.slip_bps)) / 1000000)}
+                      </td>
+                    ) : null}
                     <td>{o.units}</td>
                     <td>{o.price?.toFixed(3) ?? "—"}</td>
                     <td>{money(o.fee)}</td>
-                    <td>{o.reason || t("已成交")}</td>
+                    <td>{o.reason || (o.realized != null ? "已实现 ¥" + money(o.realized) : t("已成交"))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -150,30 +185,50 @@ function Ledger({ book }: { book: Account }) {
             <>
               <thead>
                 <tr>
-                  {[t("代码"), t("数量"), t("单位成本"), t("收盘价"), t("持仓市值"), t("浮动收益")].map((x) => (
+                  {[
+                    t("代码"),
+                    ...(spot
+                      ? ["股数", "每股成本", "估值单价"]
+                      : adjusted
+                        ? ["复权份额", "每份成本", "复权收盘价"]
+                        : [t("数量"), t("单位成本"), t("收盘价")]),
+                    t("持仓市值"),
+                    t("浮动收益"),
+                  ].map((x) => (
                     <th key={x}>{x}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {positions.map(([symbol, p]) => (
-                  <tr key={symbol}>
-                    <td>{symbol}</td>
-                    <td>{p.units}</td>
-                    <td>{p.cost.toFixed(3)}</td>
-                    <td>
-                      {p.mark.toFixed(3)} {p.stale && t("沿用前值")}
-                    </td>
-                    <td>{money(p.units * p.mark)}</td>
-                    <td>{pct(p.mark / p.cost - 1)}</td>
-                  </tr>
-                ))}
+                {positions.map(([symbol, p]) => {
+                  const mark = book.estimate?.marks[symbol] ?? p.mark;
+                  return (
+                    <tr key={symbol}>
+                      <td>{symbol}</td>
+                      <td>{adjusted ? p.units.toFixed(3) : p.units}</td>
+                      <td>{p.cost.toFixed(3)}</td>
+                      <td>
+                        {mark.toFixed(3)} {p.stale && t("沿用前值")}
+                      </td>
+                      <td>{money(p.units * mark)}</td>
+                      <td>{pct(mark / p.cost - 1)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </>
           )}
         </table>
       </div>
-      {!(orders ? rows.length : positions.length) && <small>{t("暂无记录。推进一个交易日后查看。")}</small>}
+      {!(orders ? rows.length : positions.length) && (
+        <small>
+          {book.selection
+            ? book.order_count
+              ? "暂无持仓，请查看委托流水。"
+              : "尚未建仓。"
+            : t("暂无记录。推进一个交易日后查看。")}
+        </small>
+      )}
       {orders && book.order_count > 20 && (
         <div className="team-meta">
           <button className="mm-btn" disabled={!page} onClick={() => setPage(page - 1)}>
@@ -193,15 +248,25 @@ export function BookView({
   book,
   list,
   select,
+  sell,
   act,
 }: {
   book: Account;
   list: Summary[];
   select: (uid: string) => void;
+  sell: (symbol: string) => void;
   act: (action: Action, sessions?: number) => void;
 }) {
   const point = book.curve[book.curve.length - 1];
   const start = book.config.capital;
+  const equity =
+    book.estimate?.equity ??
+    (book.entered_at && book.entered_at.slice(0, 10) > book.asof
+      ? book.cash + Object.values(book.positions).reduce((sum, p) => sum + p.mark * p.units, 0)
+      : point.equity);
+  const held = Object.keys(book.positions).length;
+  const manual = book.selection?.mode === "manual";
+  const pending = book.selection && !book.order_count;
   const series = useMemo(
     () => [
       { name: t("账户净值"), points: pilot.unitCurve(book, "equity"), bold: true },
@@ -227,14 +292,14 @@ export function BookView({
             ))}
           </select>
           <span className="loop-badge" data-status={book.status}>
-            {states[book.status]} · {book.asof}
+            {states[book.status]} · 已结算至 {book.asof}
           </span>
         </div>
         <div className="pv-stats">
           {[
-            [t("总资产"), "¥" + money(point.equity)],
-            [t("累计收益"), pct(point.equity / start - 1)],
-            [t("当前回撤"), pct(point.drawdown)],
+            [t("总资产"), "¥" + money(equity)],
+            [t("累计收益"), pct(equity / start - 1)],
+            [book.entered_at ? "收盘回撤" : t("当前回撤"), pct(point.drawdown)],
             [t("可用现金"), "¥" + money(book.cash)],
           ].map(([k, v]) => (
             <div key={k}>
@@ -243,6 +308,96 @@ export function BookView({
             </div>
           ))}
         </div>
+        {book.selection && (
+          <section className="space-y-2">
+            <h3>
+              {manual ? "手动选股" : book.selection.model ? "AI 模型 · " + book.selection.model : "本地规则"}　已持有{" "}
+              {held} / {book.selection.items.length} 只
+            </h3>
+            <div className="team-meta">
+              <small>
+                选股数据截至 {book.selection.date}。
+                {!manual && (
+                  <>
+                    候选共 {book.selection.pool} 只，财报期 {book.selection.period}。
+                  </>
+                )}
+                {book.selection.max_price_fen
+                  ? "每股上限 " + (book.selection.max_price_fen / 100).toFixed(2) + " 元，含滑点。"
+                  : ""}
+                {book.entered_at
+                  ? "已于 " +
+                    book.entered_at.slice(0, 19).replace("T", " ") +
+                    " 按盘中报价尝试建仓。未成交部分保留现金。"
+                  : pending
+                    ? book.selection.execution === "now"
+                      ? "暂未成交，请在盘中手动重试。"
+                      : "等待下一交易日收盘建仓，也可改为按现价买入。"
+                    : "已按收盘价尝试建仓，按复权份额跟踪。"}
+                名单固定，不自动换股。
+              </small>
+              {pending && book.status === "active" && (
+                <button className="mm-btn mm-btn--primary" onClick={() => act("enter")}>
+                  按现价建仓 · 不重新选股
+                </button>
+              )}
+            </div>
+            {book.selection.entry_error && <p role="alert">{book.selection.entry_error}</p>}
+            {book.estimate && <small>{book.estimate.note} · 页面每 15 秒刷新，收益曲线按收盘结算。</small>}
+            <Portfolio book={book} select={select} sell={sell} />
+            <details>
+              <summary>选股排名与成交明细</summary>
+              <div className="overflow-x-auto">
+                <table className="team-table loop-table">
+                  <thead>
+                    <tr>
+                      <th>股票</th>
+                      <th>行业</th>
+                      <th>选股日收盘价</th>
+                      {!manual && (
+                        <>
+                          <th>规则得分</th>
+                          <th>选中侧重</th>
+                        </>
+                      )}
+                      {book.entered_at && <th>模拟成交价</th>}
+                      <th>模拟状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {book.selection.items.map((p) => (
+                      <tr key={p.symbol}>
+                        <td>
+                          {p.name}　{p.symbol}
+                        </td>
+                        <td>{p.industry}</td>
+                        <td>{p.close_fen == null ? "—" : "¥" + (p.close_fen / 100).toFixed(2)}</td>
+                        {!manual && (
+                          <>
+                            <td>{p.score?.toFixed(1)}</td>
+                            <td>
+                              {p.focus && factors[p.focus]} {p.focus && p.breakdown?.[p.focus]?.toFixed(1)}
+                            </td>
+                          </>
+                        )}
+                        {book.entered_at && (
+                          <td>{book.orders.find((o) => o.symbol === p.symbol)?.price?.toFixed(4) ?? "—"}</td>
+                        )}
+                        <td>
+                          {book.positions[p.symbol]
+                            ? "已持有"
+                            : book.orders.some((o) => o.symbol === p.symbol && o.side === "sell")
+                              ? "已卖出"
+                              : book.orders.find((o) => o.symbol === p.symbol)?.reason || "等待建仓"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </section>
+        )}
         {book.alerts.length > 0 && (
           <p className="lab-verdict" data-warning="true">
             {book.alerts.at(-1)?.date}　{book.alerts.at(-1)?.message}
@@ -252,7 +407,11 @@ export function BookView({
           <CurveOverlay series={series} height={245} label={t("账户净值")} />
         ) : (
           <p className="lab-verdict">
-            {book.remaining ? t("已建立现金账户。请选择推进天数。") : t("已到最新交易日，等待新快照。")}
+            {book.entered_at
+              ? "首个收盘快照更新后显示收益曲线。"
+              : book.remaining
+                ? t("已建立现金账户。请选择推进天数。")
+                : t("已到最新交易日，等待新快照。")}
           </p>
         )}
         <div className="team-meta">

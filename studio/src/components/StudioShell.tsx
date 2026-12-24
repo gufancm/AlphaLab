@@ -38,6 +38,7 @@ export function makeWorkspace(region: string): Workspace {
 }
 
 const MENU = [
+  { path: "/picks", symbol: "◎", title: t("智能选股"), desc: t("筛选股票、查看依据和自选风险") },
   { path: "/pilot", symbol: "◉", title: t("模拟与监控"), desc: t("模拟账户、知识库和评估") },
   { path: "/loop", symbol: "↻", title: t("自主研究"), desc: t("多轮优化、审批与留出验证") },
   { path: "/team", symbol: "✧", title: t("协作研究室"), desc: t("提问、生成代码与独立复核") },
@@ -141,7 +142,7 @@ export function StudioShell({ region }: { region: string }) {
             <small className="text-[11px] text-muted">RD-Agent × Qlib</small>
           </a>
           <nav aria-label={t("工作任务")} className="mt-5 grid gap-2">
-            {MENU.filter((entry) => region === "cn" || !["/pilot", "/loop", "/team", "/lab"].includes(entry.path)).map((item) => (
+            {MENU.filter((entry) => region === "cn" || !["/picks", "/pilot", "/loop", "/team", "/lab"].includes(entry.path)).map((item) => (
               <NavLink key={item.path} to={workspace.path(item.path)}
                 className={({ isActive }) => `flex items-start gap-2.5 rounded-[10px] px-2.5 py-3 text-left no-underline transition-colors ${isActive ? "bg-neutral-900 text-white" : "text-foreground hover:bg-surface-secondary"}`}>
                 <span className="w-[22px] text-[19px] leading-none">{item.symbol}</span>
@@ -174,7 +175,7 @@ export function StudioShell({ region }: { region: string }) {
         <div className="flex min-h-0 min-w-0 flex-col gap-2">
         <AttentionBar items={attention.items} now={now} prefs={attention.prefs} setPrefs={attention.setPrefs} onOpen={openAttention}
           failures={jobs.failures} onOpenJob={openJob} onDismissFailure={jobs.dismissFailure} />
-        {!["/pilot", "/loop", "/team", "/lab"].includes(location.pathname) && !location.pathname.endsWith("/horizons") && regions && current && !current.ready ? (
+        {!["/picks", "/pilot", "/loop", "/team", "/lab"].includes(location.pathname) && !location.pathname.endsWith("/horizons") && regions && current && !current.ready ? (
           <section className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-2xl text-center" style={{ background: "var(--mm-ground)" }}>
             <div className="text-[15px] font-semibold">{t("{0}数据还没构建", [workspace.label])}</div>
             <p className="m-0 max-w-[420px] text-[12px] leading-relaxed text-muted">这个工作区的研究、因子库、回测和策略都要先有 Qlib 数据。{region === "us" ? t("点下面从 Yahoo Finance 构建纳斯达克 100 的日线数据。") : t("请先同步 Qlib 数据。")}</p>

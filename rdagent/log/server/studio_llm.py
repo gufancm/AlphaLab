@@ -19,6 +19,9 @@ import re
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
+from contextlib import contextmanager
+from collections.abc import Iterator
 from pathlib import Path
 
 PROVIDERS: list[dict] = [
@@ -116,6 +119,44 @@ def env_settings() -> dict:
     }
 
 
+def origin(base_url: str) -> str:
+    """Only an exact HTTPS host and port can opt out of the system proxy."""
+    try:
+        parsed = urllib.parse.urlsplit(base_url)
+        if (parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password
+                and not parsed.query and not parsed.fragment):
+            return f"{parsed.hostname.lower()}:{parsed.port or 443}"
+    except ValueError:
+        pass
+    return ""
+
+
+def direct_enabled(source: dict, saved: dict) -> bool:
+    if source.get("provider") != "openai_compatible":
+        return False
+    host = origin(str(source.get("base_url") or "").strip())
+    if "direct" in source:
+        return source["direct"] is True and bool(host)
+    return bool(host) and host == saved.get("direct_origin")
+
+
+@contextmanager
+def chat_options(settings: dict, timeout: int) -> Iterator[dict]:
+    """Use a request-scoped HTTP client, never change process or system proxy settings."""
+    if not settings.get("direct") or settings.get("provider") != "openai_compatible":
+        yield {}
+        return
+    if not origin(settings["base_url"]):
+        raise ValueError("直连仅适用于 HTTPS 接口。")
+    import httpx
+    from openai import OpenAI
+
+    with httpx.Client(trust_env=False, verify=True, follow_redirects=False, timeout=timeout) as http:
+        client = OpenAI(api_key=settings["api_key"], base_url=settings["base_url"],
+                        http_client=http, timeout=timeout, max_retries=0)
+        yield {"client": client}
+
+
 def status() -> dict:
     """Current settings for the UI: the saved Studio record if any, else what .env gave the server."""
     saved = _load()
@@ -131,6 +172,7 @@ def status() -> dict:
         }
     else:
         current = {**env_settings(), "source": "env", "updated": None}
+    current["direct"] = direct_enabled(current, saved)
     current["saved_keys"] = {p["id"]: _hint(keys.get(p["id"])) for p in PROVIDERS if keys.get(p["id"])}
     return {"current": current, "embedding": _embedding_status(saved), "providers": PROVIDERS,
             "path": str(_settings_path) if _settings_path else None}
@@ -181,6 +223,9 @@ def save(values: dict) -> dict:
     keys = dict(data.get("keys") or {})
     api_key = _ascii("API Key", str(values.get("api_key") or "").strip())
     _ascii("Base URL", base_url)
+    if values.get("direct") is True and not direct_enabled(values, data):
+        raise ValueError("直连仅适用于 OpenAI 兼容的 HTTPS 接口。")
+    data["direct_origin"] = origin(base_url) if direct_enabled(values, data) else ""
     if api_key:
         keys[provider] = api_key
     elif values.get("clear_key"):
@@ -276,7 +321,7 @@ def resolve(values: dict | None = None) -> dict | None:
     elif spec["id"] == "openai_compatible" and "/" not in model:
         model = spec["prefix"] + model
     api_key = _ascii("API Key", str(source.get("api_key") or "").strip()) or keys.get(provider, "") or os.environ.get(spec["key_env"], "")
-    return {"provider": provider, "model": model, "api_key": api_key, "base_url": _ascii("Base URL", str(source.get("base_url") or "").strip()),
+    return {"provider": provider, "model": model, "api_key": api_key, "direct": direct_enabled(source, saved), "base_url": _ascii("Base URL", str(source.get("base_url") or "").strip()),
             "key_env": spec["key_env"], "base_env": spec["base_env"], "max_retry": int(source.get("max_retry") or saved.get("max_retry") or 10)}
 
 
@@ -349,7 +394,8 @@ def test_connection(values: dict) -> dict:
             kwargs["api_key"] = r["api_key"]
         if r["base_url"]:
             kwargs["api_base"] = r["base_url"]
-        response = litellm.completion(**kwargs)
+        with chat_options(r, 40) as options:
+            response = litellm.completion(**kwargs, **options)
         reply = (response.choices[0].message.content or "").strip()
         return {"ok": True, "reply": reply, "seconds": round(time.monotonic() - started, 2), "model": r["model"]}
     except Exception as error:  # noqa: BLE001
@@ -389,8 +435,15 @@ def list_models(values: dict) -> dict:
     elif r["api_key"]:
         headers["Authorization"] = "Bearer " + r["api_key"]
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        if r.get("direct") and kind == "chat":
+            import httpx
+            response = httpx.get(url, headers=headers, timeout=20, trust_env=False, verify=True, follow_redirects=False)
+            if response.status_code != 200:
+                return {"ok": False, "error": f"HTTP {response.status_code}"}
+            payload = response.json()
+        else:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
+                payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         body = error.read().decode("utf-8", "replace")[:200]
         return {"ok": False, "error": f"HTTP {error.code}: {body}"}

@@ -88,6 +88,8 @@ def store_panel(
     universe: str,
     source: str,
     active: pd.DataFrame | None = None,
+    *,
+    membership: str | None = None,
 ) -> dict:
     panel = close if active is None else close.join(active.astype("int8").add_prefix("member_"))
     payload = panel.to_csv(index_label="date", lineterminator="\n").encode()
@@ -104,6 +106,8 @@ def store_panel(
         "missing": int((close.isna() if active is None else close.isna() & active).sum().sum()),
         "latest_count": len(close.columns) if active is None else int(active.iloc[-1].sum()),
     }
+    if membership:
+        info["membership"] = membership
     atomic_write(root / "prices" / f"{digest}.csv", payload)
     atomic_write(root / f"{universe}.json", json.dumps(info).encode())
     return info

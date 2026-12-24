@@ -290,6 +290,7 @@ export const instrumentNames = () => api<{ source: string | null; names: Record<
 export const diagnoseBacktest = (id: string) => api<{ status: string }>(`/studio/backtests/${id}/diagnose`, {});
 export interface LlmProvider { id: string; label: string; prefix: string; key_env: string; base_env: string; models: string[]; embeddings: string[]; needs_base?: boolean; no_key?: boolean; site: string }
 export interface LlmCurrent {
+  direct?: boolean;
   provider: string | null; model: string; base_url: string; key_hint: string; has_key: boolean; key_from_env?: boolean; max_retry: number;
   source: "studio" | "env"; updated: string | null; saved_keys: Record<string, string>;
 }
@@ -299,7 +300,7 @@ export interface LlmEmbedding {
   source: "studio" | "env"; updated: string | null;
 }
 export interface LlmStatus { current: LlmCurrent; embedding: LlmEmbedding; providers: LlmProvider[]; path: string | null }
-export interface LlmForm { provider: string; model: string; api_key?: string; base_url?: string; max_retry?: number; clear_key?: boolean }
+export interface LlmForm { direct?: boolean; provider: string; model: string; api_key?: string; base_url?: string; max_retry?: number; clear_key?: boolean }
 export interface EmbeddingForm { provider: string; model: string; api_key?: string; base_url?: string; clear_key?: boolean }
 export const llmSettings = () => api<LlmStatus>("/studio/llm");
 export const saveLlmSettings = (values: LlmForm) =>
@@ -308,7 +309,7 @@ export const saveLlmSettings = (values: LlmForm) =>
 export const testLlmSettings = (values: LlmForm) =>
   fetch("/studio/llm/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) })
     .then(async (r) => (await r.json()) as { ok: boolean; reply?: string; error?: string; seconds?: number; model?: string });
-export const listLlmModels = (values: Pick<LlmForm, "provider" | "api_key" | "base_url"> & { kind?: "chat" | "embedding" }) =>
+export const listLlmModels = (values: Pick<LlmForm, "provider" | "api_key" | "base_url" | "direct"> & { kind?: "chat" | "embedding" }) =>
   fetch("/studio/llm/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) })
     .then(async (r) => (await r.json()) as { ok: boolean; models?: string[]; error?: string; source?: string });
 export const saveEmbeddingSettings = (values: EmbeddingForm) =>

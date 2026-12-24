@@ -12,6 +12,7 @@ from rdagent.log.server.lab_api import current_snapshot
 from rdagent.log.server.loop import worker
 from rdagent.log.server.loop.search import Study
 from rdagent.log.server.loop.store import Conflict, Store, now
+from rdagent.log.server.screener import updates
 from rdagent.log.server.team.plans import Contract, ResearchError
 
 from . import paper, records
@@ -93,6 +94,8 @@ def tick(store: Store, clock: datetime) -> None:
                 records.change(store, "schedule", item, item["revision"])
     for account in records.recent(store, "account", 500):
         if not account["config"]["auto"] or account["status"] != "active" or account["remaining"]:
+            continue
+        if (account.get("selection") or {}).get("max_price_fen") and updates.status(store.root)["running"]:
             continue
         data = current_snapshot(account["universe"])
         if data and account["snapshot"] != data["id"]:

@@ -1,5 +1,12 @@
 /** English for the Chinese source strings (see i18n.ts). `{0}`… are placeholders filled at runtime. */
 export const EN: Record<string, string> = {
+  "仅直连当前 HTTPS 模型地址，跳过系统代理并保留证书校验": "Connect directly to this HTTPS model host only, keeping certificate checks enabled",
+  "选择已做过历史检验的策略版本": "Choose a historically tested strategy version",
+  "回放预留的历史行情": "Replay held-out history",
+  "从最新交易日开始跟踪": "Track from the latest trading day",
+  "回测就是用过去的行情模拟买卖。假如当时按这套规则选股，扣掉交易费用后会赚多少、最多从高点跌多少？结果只描述那段历史。": "A backtest simulates past trades using these rules. It shows the return after fees and the largest fall from a peak during that period.",
+  "智能选股": "Stock screener",
+  "筛选股票、查看依据和自选风险": "Rank stocks and monitor risk",
   "正在暂停": "Pausing",
   "已暂停": "Paused",
   "待审批": "Awaiting approval",

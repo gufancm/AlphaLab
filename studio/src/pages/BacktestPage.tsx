@@ -417,6 +417,7 @@ export function BacktestPage() {
 
       {tab === "params" ? (
         <>
+          <Note>{t("回测就是用过去的行情模拟买卖。假如当时按这套规则选股，扣掉交易费用后会赚多少、最多从高点跌多少？结果只描述那段历史。")}</Note>
           <Block title={t("回测参数")} note={`${params.start || "?"} → ${params.end || "?"} · ${params.market}`}>
             <FieldGrid min={140}>
               <Field label={t("开始")}><DateInput ariaLabel={t("开始")} value={params.start} onChange={(v) => setDate("start", v)} min={coverage?.start} max={params.end || coverage?.end || env?.end}

@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 from flask import Flask
 
+from rdagent.log.server import studio_llm
 from rdagent.log.server.lab_market import store_panel
 from rdagent.log.server.team import models
 from rdagent.log.server.team.api import team
@@ -192,3 +193,44 @@ def test_api_provider_orchestration_offline(
     assert settings["api_key"] not in json.dumps(saved)
     assert settings["base_url"] not in json.dumps(saved)
     assert client.post("/studio/team/" + saved["id"] + "/verify").get_json()["match"]
+
+
+def test_direct_transport_scoped_to_exact_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(studio_llm, "_settings_path", tmp_path / "llm.json")
+    form = dict(provider="openai_compatible", model="demo", base_url="https://host.invalid/v1", api_key="fake")
+    assert not studio_llm.save(form)["current"]["direct"]
+    result = studio_llm.save(form | dict(direct=True))
+    assert result["current"]["direct"] and "fake" not in str(result["current"].get("direct"))
+    settings = studio_llm.resolve()
+    assert settings and settings["direct"]
+    for base in (
+        "https://host.invalid.other/v1",
+        "https://host.invalid:8443/v1",
+        "https://other.invalid",
+        "http://host.invalid",
+    ):
+        assert not studio_llm.resolve(form | dict(base_url=base))["direct"]
+    with pytest.raises(ValueError):
+        studio_llm.save(form | dict(base_url="http://host.invalid", direct=True))
+    with studio_llm.chat_options(settings, 120) as args:
+        client = args["client"]
+        assert client.max_retries == 0
+        assert not client._client.trust_env
+        assert not client._client.follow_redirects
+    assert client.is_closed()
+    studio_llm.save(form | dict(direct=False))
+    assert not studio_llm.resolve()["direct"]
+    with studio_llm.chat_options(studio_llm.resolve(), 45) as args:
+        assert not args
+
+
+def test_tls_failure_not_reported_as_upstream_http_error() -> None:
+    class GatewayError(Exception):
+        status_code = 500
+
+    error = GatewayError("sensitive token")
+    error.__cause__ = RuntimeError("SSL: UNEXPECTED_EOF_WHILE_READING")
+    message = str(models.provider_error(error, 120))
+    assert "TLS" in message and "500" not in message and "token" not in message
+    assert "证书" in str(models.provider_error(RuntimeError("CERTIFICATE_VERIFY_FAILED"), 120))
+    assert "HTTP 500" in str(models.provider_error(GatewayError("Internal Server Error"), 120))

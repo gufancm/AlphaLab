@@ -9,6 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = (
+    *(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "rdagent/log/server/screener").glob("*.py"))),
+    "test/log/server/test_screener.py",
     "test/log/server/test_pilot.py",
     *(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "rdagent/log/server/pilot").glob("*.py"))),
     "scripts/loop-sandbox/runner.py",
@@ -68,6 +70,7 @@ def main() -> None:
                 "pytest",
                 "-q",
                 "--tb=short",
+                "test/log/server/test_screener.py",
                 "test/log/server/test_pilot.py",
                 "test/log/server/test_loop.py",
                 "test/log/server/test_team.py",

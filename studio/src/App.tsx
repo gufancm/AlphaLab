@@ -1,3 +1,4 @@
+import { PicksPage } from "./pages/PicksPage";
 import { PilotPage } from "./pages/PilotPage";
 import { LoopPage } from "./pages/LoopPage";
 import { Navigate, Route, Routes } from "react-router-dom";
@@ -17,7 +18,8 @@ export function App() {
     <Routes>
       {WORKSPACES.map((w) => (
         <Route key={w.region} path={w.base || "/"} element={<StudioShell key={w.region} region={w.region} />}>
-          <Route index element={<Navigate to={w.region === "cn" ? "/pilot" : `${w.base}/research`} replace />} />
+          <Route index element={<Navigate to={w.region === "cn" ? "/picks" : `${w.base}/research`} replace />} />
+          {w.region === "cn" && <Route path="picks" element={<PicksPage />} />}
           {w.region === "cn" && <Route path="pilot" element={<PilotPage />} />}
           {w.region === "cn" && <Route path="loop" element={<LoopPage />} />}
           {w.region === "cn" && <Route path="team" element={<TeamPage />} />}
@@ -28,7 +30,7 @@ export function App() {
           <Route path="backtest" element={<BacktestPage />} />
           <Route path="strategies" element={<StrategiesPage />} />
           <Route path="runs" element={<RunsPage />} />
-          <Route path="*" element={<Navigate to={w.region === "cn" ? "/pilot" : `${w.base}/research`} replace />} />
+          <Route path="*" element={<Navigate to={w.region === "cn" ? "/picks" : `${w.base}/research`} replace />} />
         </Route>
       ))}
     </Routes>

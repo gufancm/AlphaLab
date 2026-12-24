@@ -46,7 +46,7 @@ export function LlmSettings({ onSaved }: { onSaved: () => void }) {
     if (current) {
       const provider = current.provider || providers[0]?.id || "";
       const known = remote[provider] || providers.find((p) => p.id === provider)?.models || [];
-      setForm({ provider, model: current.model, api_key: "", base_url: current.base_url, max_retry: current.max_retry });
+      setForm({ provider, model: current.model, api_key: "", base_url: current.base_url, direct: current.direct, max_retry: current.max_retry });
       setCustomModel(!!current.model && !known.includes(current.model));
     }
     setMessage(null); setShowKey(false); setOpen(true);
@@ -55,7 +55,7 @@ export function LlmSettings({ onSaved }: { onSaved: () => void }) {
     const p = providers.find((x) => x.id === id);
     const known = remote[id] || p?.models || [];
     const keepModel = known.includes(form.model);
-    setForm({ ...form, provider: id, model: keepModel ? form.model : known[0] ?? "", api_key: "", base_url: id === current?.provider ? current.base_url : "" });
+    setForm({ ...form, provider: id, direct: id === current?.provider && current.direct, model: keepModel ? form.model : known[0] ?? "", api_key: "", base_url: id === current?.provider ? current.base_url : "" });
     setCustomModel(known.length === 0);
     setMessage(null);
   };
@@ -63,10 +63,10 @@ export function LlmSettings({ onSaved }: { onSaved: () => void }) {
     if (v === CUSTOM) { setCustomModel(true); setForm({ ...form, model: "" }); } else { setCustomModel(false); setForm({ ...form, model: v }); }
   };
   const storedHint = form.provider ? (form.provider === current?.provider ? current.key_hint : current?.saved_keys[form.provider] || "") : "";
-  const fetchModels = useCallback(async (provider: string, api_key: string | undefined, base_url: string | undefined, quiet: boolean) => {
+  const fetchModels = useCallback(async (provider: string, api_key: string | undefined, base_url: string | undefined, quiet: boolean, direct?: boolean) => {
     setBusy("list");
     try {
-      const r = await studio.listLlmModels({ provider, api_key, base_url });
+      const r = await studio.listLlmModels({ provider, api_key, base_url, direct });
       if (r.ok && r.models) {
         setRemote((m) => ({ ...m, [provider]: r.models! }));
         if (!quiet) setMessage({ tone: "info", text: t("已从 {0} 拉到 {1} 个模型", [r.source, r.models.length]) });
@@ -77,7 +77,7 @@ export function LlmSettings({ onSaved }: { onSaved: () => void }) {
   useEffect(() => {
     if (!open || !form.provider || remote[form.provider] || spec?.needs_base && !form.base_url?.trim()) return;
     if (!storedHint && !form.api_key?.trim()) return;
-    fetchModels(form.provider, form.api_key, form.base_url, true);
+    fetchModels(form.provider, form.api_key, form.base_url, true, form.direct);
   }, [open, form.provider, storedHint]); // eslint-disable-line react-hooks/exhaustive-deps
   const keyPlaceholder = storedHint ? t("{0} {1}，留空则沿用", [form.provider === current?.provider && current.key_from_env ? t("沿用 .env 里的") : t("已保存"), storedHint]) : t("粘贴 API Key");
   const canSubmit = !!form.provider && !!form.model.trim() && (!spec?.needs_base || !!form.base_url?.trim()) && (!!form.api_key?.trim() || !!storedHint);
@@ -145,8 +145,15 @@ export function LlmSettings({ onSaved }: { onSaved: () => void }) {
                   </div>
                 </Field>
                 <Field label={spec?.needs_base ? "Base URL" : t("Base URL（可选）")} wide hint={spec ? t("保存为环境变量 {0}", [spec.base_env]) : undefined}>
-                  <TextInput value={form.base_url ?? ""} onChange={(v) => setForm({ ...form, base_url: v })} placeholder={spec?.needs_base ? "https://host/v1" : t("留空用官方地址；走代理或中转时填")} ariaLabel="Base URL" />
+                  <TextInput value={form.base_url ?? ""} onChange={(v) => setForm({ ...form, base_url: v, direct: false })} placeholder={spec?.needs_base ? "https://host/v1" : t("留空用官方地址；走代理或中转时填")} ariaLabel="Base URL" />
                 </Field>
+                {form.provider === "openai_compatible" && (
+                  <label className="col-span-full flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={!!form.direct} disabled={!form.base_url?.trim().startsWith("https://")}
+                      onChange={(e) => setForm({ ...form, direct: e.target.checked })} />
+                    {t("仅直连当前 HTTPS 模型地址，跳过系统代理并保留证书校验")}
+                  </label>
+                )}
                 <Field label={t("最大重试")} hint={t("一次调用失败（格式错误、超时）后的重试次数")}>
                   <input type="number" className="mm-control" min={1} max={50} value={form.max_retry ?? 10} aria-label={t("最大重试")} onChange={(e) => setForm({ ...form, max_retry: Number(e.target.value) })} />
                 </Field>
@@ -155,7 +162,7 @@ export function LlmSettings({ onSaved }: { onSaved: () => void }) {
               <div className="flex flex-wrap items-center gap-2">
                 <Btn kind="primary" disabled={!canSubmit || !!busy} onClick={save}>{busy === "save" ? t("保存中…") : t("保存")}</Btn>
                 <Btn disabled={!canSubmit || !!busy} onClick={test}>{busy === "test" ? t("测试中…") : t("测试连接")}</Btn>
-                <Btn kind="text" disabled={!form.provider || !!busy || (!storedHint && !form.api_key?.trim()) || (!!spec?.needs_base && !form.base_url?.trim())} onClick={() => fetchModels(form.provider, form.api_key, form.base_url, false)}>{busy === "list" ? t("拉取中…") : live ? t("重新拉取模型列表") : t("拉取模型列表")}</Btn>
+                <Btn kind="text" disabled={!form.provider || !!busy || (!storedHint && !form.api_key?.trim()) || (!!spec?.needs_base && !form.base_url?.trim())} onClick={() => fetchModels(form.provider, form.api_key, form.base_url, false, form.direct)}>{busy === "list" ? t("拉取中…") : live ? t("重新拉取模型列表") : t("拉取模型列表")}</Btn>
                 {spec?.site && <a className="mm-link ml-auto" href={spec.site} target="_blank" rel="noreferrer">{t("去 {0} 拿 Key ↗", [spec.label])}</a>}
               </div>
               <p className="m-0 border-t border-border pt-3 text-[11px] leading-relaxed text-muted">
