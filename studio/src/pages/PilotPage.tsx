@@ -1,10 +1,10 @@
-import { Automatic } from "./picks/Automatic";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import * as api from "../api/pilot";
-import type { Account, Index } from "../api/pilot";
+import type { Account, Index, ManagedAccount, ManagementAction } from "../api/pilot";
 import { t } from "../i18n";
-import { BookView, OpenBook } from "./pilot/AccountView";
+import { AccountManager } from "./pilot/AccountManager";
+import { AccountOverview, BookView, Ledger, OpenBook } from "./pilot/AccountView";
 import { Knowledge, Schedules, Evaluation } from "./pilot/Tools";
 import "./lab.css";
 import "./team.css";
@@ -14,7 +14,7 @@ import "./pilot/pilot.css";
 const tabs = [t("模拟账户"), t("研究计划"), t("知识库"), t("评估中心")];
 
 export function PilotPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const requestedAccount = params.get("account") || undefined;
   const initial = params.get("job") ?? "";
   const [tab, setTab] = useState(0);
@@ -28,7 +28,7 @@ export function PilotPage() {
     const run = ++epoch.current;
     try {
       const result = await api.index();
-      const id = uid ?? result.accounts[0]?.id;
+      const id = uid && result.accounts.some((a) => a.id === uid) ? uid : result.accounts[0]?.id;
       const book = id ? await api.load(id) : undefined;
       if (run === epoch.current) {
         setData(result);
@@ -52,6 +52,37 @@ export function PilotPage() {
     }, 15000);
     return () => clearInterval(handle);
   }, [busy, selected?.config.auto, selectedId, tab, reload]);
+  async function manage(action: ManagementAction, targets: ManagedAccount[]) {
+    if (busy) return false;
+    epoch.current++;
+    setBusy(true);
+    setError("");
+    try {
+      await api.manageAccounts(action, targets);
+      const removed = new Set(targets.map((a) => a.id));
+      const next =
+        action === "restore"
+          ? targets[0].id
+          : action === "trash" && selectedId && removed.has(selectedId)
+            ? data?.accounts.find((a) => !removed.has(a.id))?.id
+            : selectedId;
+      if (next !== selectedId) setSelected(undefined);
+      if (requestedAccount && removed.has(requestedAccount)) {
+        const updated = new URLSearchParams(params);
+        if (next) updated.set("account", next);
+        else updated.delete("account");
+        setParams(updated, { replace: true });
+      }
+      await reload(next);
+      return true;
+    } catch (e) {
+      setError(String(e));
+      await reload(selectedId);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
   async function perform(task: () => Promise<void>) {
     if (busy) return;
     epoch.current++;
@@ -126,20 +157,31 @@ export function PilotPage() {
           <fieldset className="space-y-4 min-w-0" disabled={busy}>
             {tab === 0 && (
               <>
-                <Automatic
-                  disabled={busy}
-                  opened={(id) => {
-                    setCreate(false);
-                    void reload(id);
-                  }}
+                <AccountManager
+                  accounts={data.accounts}
+                  trash={data.trash ?? []}
+                  current={selectedId}
+                  select={(id) => bookAction(() => api.load(id))}
+                  manage={manage}
+                  resume={() => selected && bookAction(() => api.control(selected, "resume"))}
                 />
+                {selected ? (
+                  <>
+                    <AccountOverview book={selected} />
+                    <Ledger key={selected.id} book={selected} />
+                  </>
+                ) : (
+                  <Link className="mm-btn mm-btn--primary" to="/picks">
+                    去智能选股创建模拟账户 →
+                  </Link>
+                )}
                 <div className="team-meta">
                   <Link className="pv-link" to="/loop">
                     ↗ {t("自主研究")}
                   </Link>
                   {selected && (
                     <button className="mm-btn" onClick={() => setCreate(!create)}>
-                      {create ? t("收起") : "+ " + t("新建账户")}
+                      {create ? t("收起") : "+ 从研究新建账户"}
                     </button>
                   )}
                 </div>
@@ -157,7 +199,6 @@ export function PilotPage() {
                   <BookView
                     key={selected.id}
                     book={selected}
-                    list={data.accounts}
                     select={(id) => bookAction(() => api.load(id))}
                     sell={(symbol) => bookAction(() => api.sell(selected, symbol))}
                     act={(a, n) => bookAction(() => api.control(selected, a, n))}

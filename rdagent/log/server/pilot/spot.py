@@ -12,6 +12,8 @@ from rdagent.log.server.lab_market import CN_TZ
 from rdagent.log.server.screener import daily
 from rdagent.log.server.team.plans import ResearchError
 
+from . import fees
+
 
 @dataclass(frozen=True)
 class Quote:
@@ -129,10 +131,11 @@ def buy(state: dict, previous: pd.Series, batch: dict[str, Quote] | None = None)
             ):
                 reason = "上涨限制"
             else:
-                cost = price * (1 + cfg["fee_bps"] / 10000)
-                units = int(min(budget, state["cash"]) // (100 * cost)) * 100
+                available = fees.buying_power(cfg, min(budget, state["cash"]))
+                units = int(available // (100 * price)) * 100
                 if units:
-                    fee = units * price * cfg["fee_bps"] / 10000
+                    fee = fees.charge(cfg, "buy", units * price)
+                    cost = price + fee / units
                     state["fees"] += fee
                     state["cash"] -= units * price + fee
                     # Future adjusted bars use the same basis as the snapshot's final bar.
@@ -186,7 +189,7 @@ def sell(state: dict, code: str) -> None:
         raise ResearchError("达到下跌限制。保留持仓。")
     price = live_mark(state, pos, tick) * factor
     credit = price * pos["units"]
-    fee = credit * cfg["fee_bps"] / 10000
+    fee = fees.charge(cfg, "sell", credit)
     realized = credit - fee - pos["cost"] * pos["units"]
     state["cash"] += credit - fee
     state["fees"] += fee

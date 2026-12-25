@@ -1,6 +1,7 @@
 """Select one forward paper basket from dated public metrics. No brokerage actions."""
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -8,22 +9,26 @@ import pandas as pd
 from pydantic import Field, ValidationError
 
 from rdagent.log.server.loop.store import Store
-from rdagent.log.server.pilot import paper, records, spot
+from rdagent.log.server.pilot import fees, paper, records, spot
 from rdagent.log.server.team import models
 from rdagent.log.server.team.plans import Contract, ResearchError
 
-from . import desk, prices, sources
+from . import desk, prices, sources, styles
 from .intent import Strategy
 from .research import screen
 
 
-class Launch(Contract):
+class BasketQuery(fees.FeeSchedule):
     mode: Literal["model", "rules", "v7", "compare"]
     count: int = Field(default=10, ge=1, le=10)
     snapshot: str = Field(pattern=r"^[0-9a-f]{64}$")
-    confirm: Literal[True]
+    style: styles.Style = "classic"
     execution: Literal["now", "close"] = "close"
     max_price_fen: int | None = Field(default=None, ge=1, le=99_999_999)
+
+
+class Launch(BasketQuery):
+    confirm: Literal[True]
 
 
 class Choice(Contract):
@@ -73,6 +78,39 @@ def decide(pool: list[dict], mode: str, end: str, count: int = 10) -> tuple[list
     return choices, settings["model"]
 
 
+def candidates(
+    root: Path, request: BasketQuery, snap: dict, close: pd.DataFrame, active: pd.DataFrame
+) -> tuple[list[dict], dict | None, dict, dict, float]:
+    reports = sources.reports(root, snap["end"])
+    if not reports["rows"]:
+        raise ResearchError("请先更新财报。")
+    strategy = Strategy(window=20, count=30, factors=["momentum", "low_vol", "quality"])
+    cash = prices.load(root, snap["end"])
+    limit = request.max_price_fen
+    inputs = dict(root=root, close=close, active=active, end=snap["end"], strategy=strategy, reports=reports, watch=[])
+    count = request.count
+    costs = request.fee_config()
+    # A 100-share lot costs the quote in fen expressed in yuan, before slippage.
+    max_lot = fees.buying_power(costs, paper.DEFAULT_CAPITAL / count) / 1.0005
+    enhanced = request.mode in ("v7", "compare")
+    if limit is not None or enhanced:
+        if not cash:
+            raise ResearchError("缺少实际收盘价。请先更新全部。未调用模型。")
+        inputs["allowed"] = {
+            code
+            for code, price in cash.items()
+            if (limit is None or price <= limit) and (not enhanced or price <= max_lot)
+        }
+    policy = None
+    if request.style != "classic":
+        if not enhanced:
+            raise ResearchError("风格仅支持V7和对照实验。")
+        pool, policy = styles.shortlist(root, snap["end"], close, active, reports, inputs["allowed"], request.style)
+    else:
+        pool = screen.invoke(inputs)["result"]["picks"]
+    return pool, policy, cash, reports, max_lot
+
+
 def open_basket(
     store: Store,
     request: Launch,
@@ -83,27 +121,11 @@ def open_basket(
     uid: str | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict:
-    reports = sources.reports(store.root, snap["end"])
-    if not reports["rows"]:
-        raise ResearchError("请先更新财报。")
-    strategy = Strategy(window=20, count=30, factors=["momentum", "low_vol", "quality"])
-    cash = prices.load(store.root, snap["end"])
+    pool, policy, cash, reports, max_lot = candidates(store.root, request, snap, close, active)
     limit = request.max_price_fen
-    inputs = dict(
-        root=store.root, close=close, active=active, end=snap["end"], strategy=strategy, reports=reports, watch=[]
-    )
     count = request.count
+    costs = request.fee_config()
     enhanced = request.mode in ("v7", "compare")
-    if limit is not None or enhanced:
-        if not cash:
-            raise ResearchError("缺少实际收盘价。请先更新全部。未调用模型。")
-        inputs["allowed"] = {
-            code
-            for code, price in cash.items()
-            if (limit is None or price <= limit)
-            and (not enhanced or price * count * 1.0005 * 1.001 <= paper.DEFAULT_CAPITAL)
-        }
-    pool = screen.invoke(inputs)["result"]["picks"]
     if len(pool) < count:
         raise ResearchError(f"符合价格、预算和财务条件的只有 {len(pool)} 只。请减少数量或调整上限。未调用模型。")
 
@@ -119,7 +141,7 @@ def open_basket(
         chosen, model = decide(pool, request.mode, snap["end"], count)
         info = basket(request, snap, reports, cash, pool, chosen, model, request.mode)
         stage("保存模拟账户")
-        return create(store, info, label(info), uid)
+        return create(store, info, label(info), uid, costs=costs)
     desk.settings()
     stage("并行分析大盘、行业、技术、财务、估值和舆情")
     context = desk.desk.invoke(
@@ -143,7 +165,7 @@ def open_basket(
             r
             for r in pool
             if (q := ticks.get(r["symbol"]))
-            and q.fen * count * 1.0005 * 1.001 <= paper.DEFAULT_CAPITAL
+            and q.fen <= max_lot
             and (limit is None or q.fen * 10005 <= limit * 10000)
             and q.fen * 1.0005 < q.upper
             and q.fen * 100 < 110 * q.previous
@@ -153,17 +175,25 @@ def open_basket(
         for row in pool:
             q = ticks[row["symbol"]]
             context["rows"][row["symbol"]]["intraday_pct"] = round((q.fen / q.previous - 1) * 100, 2)
+    if policy:
+        context["policy"] = policy
+        for item in pool:
+            context["rows"][item["symbol"]].update(
+                style_score=item["score"], signals=item["signals"], close_pe=item["close_pe"], ret60=item["ret60"]
+            )
     stage("V7 投资决策与退出计划")
     chosen, model = desk.choose(context, pool, count)
     main = basket(request, snap, reports, cash, pool, chosen, model, "v7")
     main.update(
         market=context["market"], veto=len(context["veto"]), analysed_at=spot.clock().isoformat(timespec="seconds")
     )
+    if policy:
+        main["policy"] = policy
     for row in main["items"]:
         row["evidence"] = context["rows"][row["symbol"]]
     if request.mode != "compare":
         stage("按名单建立模拟账户")
-        return create(store, main, label(main), uid)
+        return create(store, main, label(main), uid, costs=costs)
     stage("生成原版 AI 与纯规则对照")
     group = {"C": uid or uuid4().hex, "A": uuid4().hex, "B": uuid4().hex}
     selections = {"C": main}
@@ -179,13 +209,19 @@ def open_basket(
             batch = {}
     books = {}
     for key, info in selections.items():
+        if policy:
+            info["policy"] = policy
         info.update(group=group, arm=key)
-        books[group[key]] = create(store, info, key + " · " + label(info), group[key], stage=True, batch=batch)
+        books[group[key]] = create(
+            store, info, key + " · " + label(info), group[key], costs=costs, stage=True, batch=batch
+        )
     return records.add_group(store, books)[group["C"]]
 
 
 def label(info: dict) -> str:
     name = {"v7": "V7 综合研判", "model": "AI 选股", "rules": "规则选股"}[info["mode"]]
+    if info.get("policy"):
+        name += " · " + info["policy"]["name"]
     limit = info["max_price_fen"]
     return f"{name} · {info['date']} · {len(info['items'])}只" + (f" · ≤{limit / 100:.2f}元" if limit else "")
 
@@ -212,6 +248,7 @@ def basket(
                 breakdown=item["breakdown"],
                 industry=item["report"]["industry"],
                 rank=pick.id,
+                **({"signals": item["signals"]} if "signals" in item else {}),
                 **pick.model_dump(exclude={"id"}),
             )
         )
@@ -228,7 +265,7 @@ def basket(
     )
 
 
-class Manual(Contract):
+class Manual(fees.FeeSchedule):
     snapshot: str = Field(pattern=r"^[0-9a-f]{64}$")
     symbols: list[str] = Field(min_length=1, max_length=10)
     confirm: Literal[True]
@@ -264,7 +301,7 @@ def manual(store: Store, req: Manual, snap: dict, active: pd.DataFrame) -> dict:
         period=None,
         pool=len(codes),
     )
-    return create(store, selection, f"手动选股 · {end} · {len(codes)}只", None)
+    return create(store, selection, f"手动选股 · {end} · {len(codes)}只", None, costs=req.fee_config())
 
 
 def create(
@@ -273,6 +310,7 @@ def create(
     label: str,
     uid: str | None,
     *,
+    costs: dict,
     stage: bool = False,
     batch: dict[str, spot.Quote] | None = None,
 ) -> dict:
@@ -280,7 +318,7 @@ def create(
         job=None,
         capital=paper.DEFAULT_CAPITAL,
         size=len(selection["items"]),
-        fee_bps=10,
+        **costs,
         slip_bps=5,
         limit_pct=10,
         stop_pct=20,

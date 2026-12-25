@@ -1,3 +1,5 @@
+import type { Policy, Signals } from "./styles";
+import type { TradingFees } from "./fees";
 import { api } from "./studio";
 
 export type Kind = "reference" | "research" | "code";
@@ -62,8 +64,17 @@ export interface Summary {
   status: "active" | "paused" | "archived";
   asof: string;
 }
+export interface ManagedAccount extends Summary {
+  revision: number;
+  created: string;
+  deleted_at: string | null;
+  capital: number;
+  held: number;
+}
+export type ManagementAction = "trash" | "restore" | "purge";
 export interface Index {
-  accounts: Summary[];
+  accounts: ManagedAccount[];
+  trash: ManagedAccount[];
   jobs: Finished[];
   docs: Document[];
   schedules: Schedule[];
@@ -73,11 +84,10 @@ export interface Index {
   embed: boolean;
   rerank: boolean;
 }
-export interface Config {
+export interface Config extends TradingFees {
   job: string;
   capital: number;
   size: number;
-  fee_bps: number;
   slip_bps: number;
   limit_pct: number;
   stop_pct: number;
@@ -87,6 +97,8 @@ export interface Config {
 export interface Evidence {
   industry20?: number;
   ret20?: number;
+  ret60?: number;
+  close_pe?: number;
   vol20?: number;
   ma20_gap?: number;
   rsi14?: number;
@@ -150,6 +162,7 @@ export interface Account extends Summary {
   selection?: {
     mode: "model" | "rules" | "manual" | "v7";
     market?: Market;
+    policy?: Policy;
     veto?: number;
     analysed_at?: string;
     execution?: "now" | "close";
@@ -168,6 +181,7 @@ export interface Account extends Summary {
       reason?: string;
       exit_if?: string;
       evidence?: Evidence;
+      signals?: Signals;
       focus?: "momentum" | "quality" | "low_vol";
       rank: number;
       breakdown?: Record<string, number>;
@@ -229,3 +243,11 @@ export const unitCurve = (a: Account, field: "equity" | "benchmark") =>
 
 export const sell = (book: Account, symbol: string) =>
   api<Account>(base + "/accounts/" + book.id, { action: "sell", symbol, revision: book.revision });
+
+export const manageAccounts = (action: ManagementAction, targets: ManagedAccount[]) =>
+  api<{ action: ManagementAction; count: number }>(base + "/accounts/manage", {
+    action,
+    targets: targets.map(({ id, revision }) => ({ id, revision })),
+    confirm: true,
+    permanent: action === "purge",
+  });

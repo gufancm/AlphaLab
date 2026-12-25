@@ -1,3 +1,5 @@
+import { useTradingFees } from "../../components/TradingFees";
+import { feeLabel } from "../../api/fees";
 import { Portfolio } from "./Portfolio";
 import { factors } from "../../api/picks";
 import { useMemo, useState } from "react";
@@ -5,7 +7,7 @@ import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { t } from "../../i18n";
 import * as pilot from "../../api/pilot";
-import type { Account, Action, Finished, Summary } from "../../api/pilot";
+import type { Account, Action, Finished } from "../../api/pilot";
 import { money, pct } from "../../api/pilot";
 import { CurveOverlay } from "../../components/widgets";
 import { saveText } from "../../api/download";
@@ -17,7 +19,6 @@ const fields = [
   ["capital", t("初始资金（元）"), 10000, 100000000, 10000],
   ["size", t("持仓上限"), 1, 30, 10],
   ["stop_pct", t("暂停回撤（%）"), 1, 60, 15],
-  ["fee_bps", t("单边费用（bp）"), 0, 100, 10],
   ["slip_bps", t("滑点（bp）"), 0, 100, 5],
   ["limit_pct", t("涨跌限制（%）"), 5, 30, 10],
 ] as const;
@@ -32,6 +33,7 @@ export function OpenBook({
   submit: (config: pilot.Config) => void;
 }) {
   const [start, setStart] = useState<"replay" | "forward">("replay");
+  const { fees, fields: feeFields } = useTradingFees();
   if (!jobs.length)
     return (
       <Link className="mm-btn" to="/loop">
@@ -40,6 +42,7 @@ export function OpenBook({
     );
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!fees) return;
     const values = new FormData(event.currentTarget);
     const num = (key: string) => Number(values.get(key));
     submit({
@@ -48,7 +51,7 @@ export function OpenBook({
       capital: num("capital"),
       size: num("size"),
       stop_pct: num("stop_pct"),
-      fee_bps: num("fee_bps"),
+      ...fees,
       slip_bps: num("slip_bps"),
       limit_pct: num("limit_pct"),
       auto: values.has("auto"),
@@ -58,7 +61,7 @@ export function OpenBook({
     <form className="space-y-3" onSubmit={onSubmit}>
       <p className="lab-verdict">
         这里的 V1、V2
-        表示同一次研究中试过的不同规则。系统先选出研究期表现较好的版本，再用没参与调参的历史行情检验。完成检验也可能亏损。直接用上方
+        表示同一次研究中试过的不同规则。系统先选出研究期表现较好的版本，再用没参与调参的历史行情检验。完成检验也可能亏损。在「智能选股」页可直接用
         AI 选股，无需选版本。
       </p>
       <div className="pv-grid">
@@ -86,11 +89,14 @@ export function OpenBook({
           </label>
         ))}
       </div>
+      {feeFields}
       <div className="team-meta">
         <label>
           <input name="auto" type="checkbox" /> {t("追平后自动跟踪新快照")}
         </label>
-        <button className="mm-btn mm-btn--primary">{t("创建模拟账户")} →</button>
+        <button className="mm-btn mm-btn--primary" disabled={!fees}>
+          {t("创建模拟账户")} →
+        </button>
       </div>
       <small>
         {t(
@@ -101,10 +107,11 @@ export function OpenBook({
   );
 }
 
-function Ledger({ book }: { book: Account }) {
+export function Ledger({ book }: { book: Account }) {
   const [orders, setOrders] = useState(false);
   const [page, setPage] = useState(0);
   const positions = Object.entries(book.positions);
+  const names = new Map(book.selection?.items.map((item) => [item.symbol, item.name]));
   const spot = !!book.entered_at;
   const adjusted = book.selection && !spot;
   const capped = adjusted && book.selection?.max_price_fen;
@@ -124,7 +131,7 @@ function Ledger({ book }: { book: Account }) {
           </button>
         </div>
         <small>
-          {t("累计费用")} ¥{money(book.fees)}　 {t("未成交")} {book.blocked}
+          {t("未成交")} {book.blocked}
         </small>
         <button
           className="mm-btn"
@@ -146,7 +153,7 @@ function Ledger({ book }: { book: Account }) {
                     ...(spot ? ["报价时间", "市场报价"] : capped ? ["每股价格（含滑点）"] : []),
                     adjusted ? "复权份额" : t("数量"),
                     adjusted ? "复权成交价" : t("成交价"),
-                    t("费用"),
+                    t("手续费"),
                     t("结果"),
                   ].map((x) => (
                     <th key={x}>{x}</th>
@@ -186,14 +193,15 @@ function Ledger({ book }: { book: Account }) {
               <thead>
                 <tr>
                   {[
-                    t("代码"),
+                    book.selection ? "股票" : t("代码"),
                     ...(spot
                       ? ["股数", "每股成本", "估值单价"]
                       : adjusted
                         ? ["复权份额", "每份成本", "复权收盘价"]
                         : [t("数量"), t("单位成本"), t("收盘价")]),
                     t("持仓市值"),
-                    t("浮动收益"),
+                    "浮动盈亏（元）",
+                    "浮动收益率",
                   ].map((x) => (
                     <th key={x}>{x}</th>
                   ))}
@@ -204,13 +212,17 @@ function Ledger({ book }: { book: Account }) {
                   const mark = book.estimate?.marks[symbol] ?? p.mark;
                   return (
                     <tr key={symbol}>
-                      <td>{symbol}</td>
+                      <td>
+                        {names.get(symbol) && names.get(symbol) !== symbol && <strong>{names.get(symbol)} </strong>}
+                        {symbol}
+                      </td>
                       <td>{adjusted ? p.units.toFixed(3) : p.units}</td>
                       <td>{p.cost.toFixed(3)}</td>
                       <td>
                         {mark.toFixed(3)} {p.stale && t("沿用前值")}
                       </td>
                       <td>{money(p.units * mark)}</td>
+                      <td>{money(p.units * (mark - p.cost))}</td>
                       <td>{pct(mark / p.cost - 1)}</td>
                     </tr>
                   );
@@ -244,26 +256,52 @@ function Ledger({ book }: { book: Account }) {
   );
 }
 
+export function AccountOverview({ book }: { book: Account }) {
+  const point = book.curve[book.curve.length - 1];
+  const equity =
+    book.estimate?.equity ?? book.cash + Object.values(book.positions).reduce((sum, p) => sum + p.mark * p.units, 0);
+  // Cash already reflects every fee paid. Don't deduct the fee total again.
+  const profit = equity - book.config.capital;
+  const sign = profit >= 0.005 ? "+" : profit <= -0.005 ? "-" : "";
+  const result = sign === "+" ? "gain" : sign === "-" ? "loss" : undefined;
+  const stats = [
+    { label: t("总资产"), value: "¥" + money(equity) },
+    { label: t("累计收益"), value: sign + "¥" + money(Math.abs(profit)), result },
+    { label: t("累计收益率"), value: pct(profit / book.config.capital), result },
+    { label: t("累计手续费"), value: "¥" + money(book.fees) },
+    { label: t("可用现金"), value: "¥" + money(book.cash) },
+    { label: t("收盘回撤"), value: pct(point.drawdown) },
+  ];
+  return (
+    <section className="lab-card space-y-2" aria-label="账户概览">
+      <div className="pv-stats">
+        {stats.map(({ label, value, result }) => (
+          <div key={label}>
+            <small>{label}</small>
+            <strong data-result={result}>{value}</strong>
+          </div>
+        ))}
+      </div>
+      <small>
+        {book.estimate ? book.estimate.note + " · " : ""}
+        累计收益为总资产减本金，已扣成交手续费。收益曲线和回撤按收盘结算。
+      </small>
+      <small>本账户手续费 · {feeLabel(book.config)}</small>
+    </section>
+  );
+}
+
 export function BookView({
   book,
-  list,
   select,
   sell,
   act,
 }: {
   book: Account;
-  list: Summary[];
   select: (uid: string) => void;
   sell: (symbol: string) => void;
   act: (action: Action, sessions?: number) => void;
 }) {
-  const point = book.curve[book.curve.length - 1];
-  const start = book.config.capital;
-  const equity =
-    book.estimate?.equity ??
-    (book.entered_at && book.entered_at.slice(0, 10) > book.asof
-      ? book.cash + Object.values(book.positions).reduce((sum, p) => sum + p.mark * p.units, 0)
-      : point.equity);
   const held = Object.keys(book.positions).length;
   const manual = book.selection?.mode === "manual";
   const pending = book.selection && !book.order_count;
@@ -279,34 +317,10 @@ export function BookView({
     <>
       <section className="lab-card space-y-3">
         <div className="team-meta">
-          <select
-            aria-label={t("模拟账户")}
-            className="team-select"
-            value={book.id}
-            onChange={(e) => select(e.target.value)}
-          >
-            {list.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.universe.toUpperCase()} · {a.label} · {a.id.slice(0, 6)}
-              </option>
-            ))}
-          </select>
+          <h2>{book.label}</h2>
           <span className="loop-badge" data-status={book.status}>
             {states[book.status]} · 已结算至 {book.asof}
           </span>
-        </div>
-        <div className="pv-stats">
-          {[
-            [t("总资产"), "¥" + money(equity)],
-            [t("累计收益"), pct(equity / start - 1)],
-            [book.entered_at ? "收盘回撤" : t("当前回撤"), pct(point.drawdown)],
-            [t("可用现金"), "¥" + money(book.cash)],
-          ].map(([k, v]) => (
-            <div key={k}>
-              <small>{k}</small>
-              <strong>{v}</strong>
-            </div>
-          ))}
         </div>
         {book.selection && (
           <section className="space-y-2">
@@ -343,7 +357,6 @@ export function BookView({
               )}
             </div>
             {book.selection.entry_error && <p role="alert">{book.selection.entry_error}</p>}
-            {book.estimate && <small>{book.estimate.note} · 页面每 15 秒刷新，收益曲线按收盘结算。</small>}
             <Portfolio book={book} select={select} sell={sell} />
             <details>
               <summary>选股排名与成交明细</summary>
@@ -446,6 +459,7 @@ export function BookView({
           <p>
             {book.config.job} · V{book.version} · {book.config.auto ? t("自动跟踪") : t("手动推进")}
           </p>
+          <p>手续费 · {feeLabel(book.config)}</p>
           <p>{fields.map(([k, label]) => label + " " + book.config[k]).join(" · ")}</p>
           {book.alerts.map((a, i) => (
             <p key={i}>
@@ -459,7 +473,6 @@ export function BookView({
           )}
         </details>
       </section>
-      <Ledger book={book} />
     </>
   );
 }

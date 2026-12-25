@@ -163,6 +163,9 @@ def review_positions() -> tuple[Response, int]:
     snap, close, active = panel(book["snapshot"])
 
     def run(uid: str, progress: Callable[[str], None]) -> dict:
+        # The account may have moved to trash before this review acquired its task slot.
+        if records.find(store, "account", form.account)["revision"] != form.revision:
+            raise Conflict("账户已变化。未调用模型。")
         progress("更新持仓证据与 AI 卖出时机建议")
         result = desk.review(store.root, book, close, active)
         book["reviews"] = [*book.get("reviews", []), result | dict(run=uid)][-30:]
@@ -177,12 +180,29 @@ def manual() -> tuple[Response, int]:
     try:
         form = selection.Manual.model_validate(request.get_json(silent=True))
     except ValidationError:
-        raise ResearchError("请选择1至10只股票并确认模拟。") from None
+        raise ResearchError("请选择1至10只股票。检查手续费设置并确认模拟。") from None
     if updates.status(lab_root())["running"]:
         raise Conflict("请等待行情更新完成。")
     snap, _, active = panel(form.snapshot)
     book = selection.manual(database(), form, snap, active)
     return jsonify(id=book["id"]), 201
+
+
+@picks.post("/styles/preview")
+def preview_style() -> Response:
+    """Rank local observations without making a model request or opening a ledger."""
+    try:
+        form = selection.BasketQuery.model_validate(request.get_json(silent=True))
+    except ValidationError:
+        raise ResearchError("请检查选股风格、数量、价格和手续费。") from None
+    if form.mode != "v7" or form.style == "classic":
+        raise ResearchError("请选择一种新的V7风格。")
+    snap, close, active = panel(form.snapshot)
+    pool, policy, _, _, _ = selection.candidates(lab_root(), form, snap, close, active)
+    items = [
+        {k: item[k] for k in ("name", "symbol", "score", "signals", "close_pe", "ret60")} for item in pool[: form.count]
+    ]
+    return jsonify(policy=policy, items=items, day=snap["end"])
 
 
 @picks.post("/tasks/simulation")
@@ -191,7 +211,7 @@ def simulate() -> Response | tuple[Response, int]:
     try:
         form = selection.Launch.model_validate(request.get_json(silent=True))
     except ValidationError:
-        raise ResearchError("请检查模拟模式、行情日期和每股价格上限。") from None
+        raise ResearchError("请检查选股风格、数量、行情日期、每股价格上限和手续费设置。") from None
     if not selection_lock.acquire(blocking=False):
         raise Conflict("已有选股任务执行中。")
     try:
@@ -211,7 +231,13 @@ def simulate() -> Response | tuple[Response, int]:
         if request.path.endswith("/tasks/simulation"):
             return jsonify(
                 task=tasks.start(
-                    store, "simulation", form.mode, work, day=snap["end"], max_price_fen=form.max_price_fen
+                    store,
+                    "simulation",
+                    form.mode,
+                    work,
+                    day=snap["end"],
+                    max_price_fen=form.max_price_fen,
+                    style=form.style,
                 )
             ), 202
         # Backward compatibility with synchronous clients.

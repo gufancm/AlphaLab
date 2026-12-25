@@ -13,7 +13,7 @@ from rdagent.log.server.loop.store import Conflict, Store
 from rdagent.log.server.screener.evidence import index_history
 from rdagent.log.server.team.plans import Contract, ResearchError
 
-from . import analytics, paper, records, retrieval, scheduler, spot, validation
+from . import accounts, analytics, paper, records, retrieval, scheduler, spot, validation
 
 pilot = Blueprint("pilot", __name__, url_prefix="/studio/pilot")
 T = TypeVar("T", bound=Contract)
@@ -65,10 +65,7 @@ def finished(store: Store) -> list[dict]:
 @pilot.get("")
 def index() -> Response:
     store = database()
-    accounts = [
-        {k: a[k] for k in ("id", "label", "asof", "status", "universe", "version")}
-        for a in records.recent(store, "account")
-    ]
+    available, trash = accounts.summaries(store)
     docs = [
         {k: d[k] for k in ("id", "title", "kind", "enabled", "revision")} for d in records.recent(store, "doc", 200)
     ]
@@ -77,7 +74,8 @@ def index() -> Response:
         if item["latest"]:
             item["status"] = store.get(item["latest"])["status"]
     return jsonify(
-        accounts=accounts,
+        accounts=available,
+        trash=trash,
         docs=docs,
         jobs=finished(store),
         schedules=plans,
@@ -99,7 +97,7 @@ def detail(uid: str) -> Response:
     history = index_history(store.root)
     if not group:
         return jsonify(spot.valuation(book, history=history))
-    books = {arm: book if key == uid else records.find(store, "account", key) for arm, key in group.items()}
+    books = accounts.group_books(store, group, book)
     codes = sorted({code for b in books.values() for code in b["positions"]})
     ticks = {}
     if codes and spot.session(spot.clock()):
@@ -111,6 +109,8 @@ def detail(uid: str) -> Response:
     summaries = []
     selected = book
     for arm in ("A", "B", "C"):
+        if arm not in books:
+            continue
         item = books[arm]
         marked = spot.valuation(item, ticks if item["asof"] == book["asof"] else {}, history=history)
         if item["id"] == uid:
@@ -131,6 +131,13 @@ def detail(uid: str) -> Response:
             )
         )
     return jsonify(selected | dict(comparison=summaries))
+
+
+@pilot.post("/accounts/manage")
+def manage_accounts() -> Response:
+    form = parse(accounts.Manage)
+    accounts.manage(database(), form)
+    return jsonify(action=form.action, count=len(form.targets))
 
 
 @pilot.post("/accounts")

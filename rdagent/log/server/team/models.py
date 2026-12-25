@@ -24,6 +24,9 @@ INSTRUCTIONS = {
         "Choose exactly count distinct IDs for a paper portfolio. Decide directly in a single pass. "
         "Synthesize market regime, sector trend, earnings and cash flow, valuation, technicals, news tag counts "
         "and risk flags. Prefer diversified industries and robust fundamentals, consider conflicting signals. "
+        "If policy is present prioritize its weights and style_score. Quality stresses ROE, modest debt and cash flow. "
+        "Growth stresses sales, profit growth and 60-day relative strength. Value_momentum weighs low positive "
+        "closing PE and 60-day strength. Adaptive blends them. Tie the reason and exit rule to the selected thesis. "
         "Do not infer missing values or treat tag counts as verified events. No forecasts. "
         "Return only JSON of this form, one item per pick: "
         '{"picks":[{"id":1,"focus":"quality","reason":"中文依据","exit_if":"中文退出条件"}]}. '
@@ -34,6 +37,7 @@ INSTRUCTIONS = {
     "exit_v7": (
         "Review hypothetical paper holdings, one decision per ID. Weigh current P&L against original exit condition, "
         "market, business performance, valuation, sector, risk flags and indicators. Only use provided observations. "
+        "When entry_policy is present check whether the original style thesis still holds. "
         "No price predictions. If live=false the P&L is book value, not a current quote. "
         "Return only JSON, action is hold, watch or sell, with short Chinese evidence and a specific trigger "
         'for exit: {"reviews":[{"id":1,"action":"hold","reason":"中文依据","trigger":"中文触发条件"}]}. '

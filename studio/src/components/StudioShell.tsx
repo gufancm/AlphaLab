@@ -12,6 +12,7 @@ import { useTrace } from "../hooks/useTrace";
 import { useBacktests } from "../hooks/useBacktests";
 import { useFactorBasket } from "../hooks/useFactorBasket";
 import { useLayoutState } from "../hooks/useLayoutState";
+import { updateStatus, type Update } from "../api/picks";
 import { DataSync } from "./DataSync";
 import { DataBuild } from "./DataBuild";
 import { AttentionBar } from "./AttentionBar";
@@ -26,6 +27,47 @@ import { LlmSettings } from "./LlmSettings";
 import { Btn } from "./minimal";
 import { t } from "../i18n";
 import { LanguageTabs } from "./LanguageTabs";
+
+function SelectionDataStatus() {
+  const [data, setData] = useState<Update>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    let pending = false;
+    async function load() {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const status = await updateStatus();
+        if (!stopped) {
+          setData(status);
+          setFailed(false);
+        }
+      } catch {
+        if (!stopped) setFailed(true);
+      } finally {
+        pending = false;
+      }
+    }
+    void load();
+    const timer = setInterval(load, 30000);
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
+    };
+  }, []);
+  const status = failed ? t("状态获取失败") : data?.running ? t("更新中")
+    : data?.errors?.length ? t("请检查更新") : data?.auto ? t("每日 16:00 后检查") : t("手动更新");
+  return (
+    <NavLink to="/picks" className="mb-3 block leading-relaxed hover:underline">
+      <div>{t("沪深 300 选股与模拟")}</div>
+      <small className="block">{t("收盘行情")} {data?.end ?? "—"}</small>
+      <small className="block text-muted">{data || failed ? status : t("检查中…")} ↗</small>
+    </NavLink>
+  );
+}
 
 /** The market workspaces, in toggle order. Each has its own experiments, factors, backtests and strategies. */
 export const WORKSPACES: { region: string; label: string; base: string }[] = [
@@ -159,9 +201,10 @@ export function StudioShell({ region }: { region: string }) {
           <div className="mt-auto px-2 pt-8 text-xs">
             <LlmSettings onSaved={reloadEnv} />
             {region === "us" ? <DataBuild onBuilt={() => { reloadEnv(); loadRegions(); }} /> : <DataSync onSynced={reloadEnv} />}
+            {region === "cn" && <SelectionDataStatus />}
             <div className="flex items-center gap-2">
               <i className={`inline-block size-[7px] rounded-full ${env ? (env.data_ready ? "bg-success" : "bg-warning") : "bg-danger"}`} />
-              {env ? (env.data_ready ? t("{0}数据已就绪", [workspace.label]) : t("等待{0}数据", [workspace.label])) : t("后端未连接")}
+              {env ? (env.data_ready ? (region === "cn" ? t("A 股 Qlib 历史库") : t("{0}数据已就绪", [workspace.label])) : t("等待{0}数据", [workspace.label])) : t("后端未连接")}
             </div>
             {env ? (
               <small className="mb-4 mt-1.5 block text-muted">{env.start || "—"} → {env.end || "—"}</small>

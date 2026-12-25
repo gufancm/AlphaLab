@@ -1,0 +1,31 @@
+.trading-fees {
+  flex-basis: 100%;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.trading-fees summary {
+  color: #155941;
+  cursor: pointer;
+}
+.trading-fees > div,
+.trading-fees label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.trading-fees > div {
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 8px 0;
+}
+.trading-fees input {
+  border: 1px solid #b8cec1;
+  border-radius: 7px;
+  background: white;
+  padding: 6px 8px;
+  width: 90px;
+  font-variant-numeric: tabular-nums;
+}
+.trading-fees [role="alert"] {
+  color: #974316;
+}

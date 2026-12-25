@@ -128,6 +128,20 @@ def test_fills(price: float, side: str, blocked: bool) -> None:
     assert bool(paper.tradable(price, 10, side, 10)) == blocked
 
 
+def test_asymmetric_close_fees_and_budget() -> None:
+    cfg = config(dict(id="a" * 32), fee_bps=2.5, sell_fee_bps=80, min_fee=5, slip_bps=0)
+    state = dict(config=cfg.model_dump(), positions={}, cash=10000, fees=0, blocked=0, order_count=0, orders=[])
+    quote = pd.Series({"A": 10.0})
+    paper.transact(state, "2026-01-01", "A", "buy", quote, quote, 1004)
+    assert state["blocked"] == 1 and state["fees"] == 0 and state["cash"] == 10000
+    paper.transact(state, "2026-01-02", "A", "buy", quote, quote, 1005)
+    assert state["positions"]["A"]["cost"] == pytest.approx(10.05)
+    paper.transact(state, "2026-01-03", "A", "sell", quote, quote, 0)
+    assert [o["fee"] for o in state["orders"]] == [0, 5, 8]
+    assert state["cash"] == 9987 and state["fees"] == 13
+    assert state["orders"][-1]["realized"] == pytest.approx(-13)
+
+
 def test_memory_has_no_holdout(store: Store) -> None:
     job = run(store)
     store.update(job["id"], lambda j: j["test"].update(hidden="NO_FUTURE"))
@@ -294,3 +308,72 @@ def test_multi_agent_counterproposal_with_citations(store: Store, monkeypatch: p
     assert j["status"] == "completed" and roles.count("hypothesis") == 1
     stats = analytics.evaluation(store)["team"]
     assert stats["first"] == 1 and stats["repaired"] == 1 and stats["tokens"] == 49
+
+
+def test_account_trash_restore_and_purge(store: Store) -> None:
+    job = run(store)
+    app = Flask("accounts")
+    app.config["ALPHALAB_ROOT"] = store.root
+    app.register_blueprint(pilot)
+    app.extensions["alphalab_loop"] = store
+    client = app.test_client()
+    url = URL + "/accounts/manage"
+    book = paper.open_account(store, config(job))
+    book = paper.operate(store, book["id"], paper.Command(action="advance", revision=1))
+    detail = URL + "/accounts/" + book["id"]
+    target = dict(id=book["id"], revision=2)
+    body = dict(action="trash", targets=[target], confirm=True)
+    assert client.post(url, json=body | dict(confirm=False)).status_code == 400
+    assert client.post(url, json=body | dict(action="purge", permanent=True)).status_code == 409
+    assert client.post(url, json=body | dict(targets=[target, target])).status_code == 422
+    assert client.post(url, json=body).status_code == 200
+    index = client.get(URL).get_json()
+    assert not index["accounts"] and index["trash"][0]["held"] == len(book["positions"])
+    assert client.get(detail).status_code == 422
+    assert client.post(url, json=body).status_code == 409
+    target["revision"] = 3
+    assert client.post(url, json=body | dict(action="restore")).status_code == 200
+    restored = client.get(detail).get_json()
+    assert restored["status"] == "paused" and restored["revision"] == 4
+    for key in ["orders", "positions", "curve", "cash", "fees"]:
+        assert restored[key] == book[key]
+    target["revision"] = 4
+    assert client.post(url, json=body).status_code == 200
+    target["revision"] = 5
+    assert client.post(url, json=body | dict(action="purge")).status_code == 422
+    assert client.post(url, json=body | dict(action="purge", permanent=True)).status_code == 200
+    assert not client.get(URL).get_json()["trash"]
+    assert client.post(url, json=body | dict(action="restore")).status_code == 409
+    assert store.get(job["id"])["status"] == "completed"
+
+
+def test_management_is_atomic(store: Store) -> None:
+    from rdagent.log.server.pilot import accounts
+
+    job = run(store)
+    first = paper.open_account(store, config(job))
+    second = paper.open_account(store, config(job))
+    paper.operate(store, second["id"], paper.Command(action="archive", revision=1))
+    targets = [dict(id=first["id"], revision=1), dict(id=second["id"], revision=1)]
+    with pytest.raises(Conflict):
+        accounts.manage(store, accounts.Manage(action="trash", targets=targets, confirm=True))
+    assert len(records.recent(store, "account")) == 2 and not records.recent(store, "account_trash")
+    targets[1]["revision"] = 2
+    records.add(
+        store,
+        "picks_simulation",
+        dict(run=first["id"], result=dict(account=first["id"]), status="completed"),
+        uid="latest",
+    )
+    task = records.add(store, "picks_review", dict(account=first["id"], status="running"), uid="latest")
+    with pytest.raises(Conflict):
+        accounts.manage(store, accounts.Manage(action="trash", targets=targets, confirm=True))
+    records.change(store, "picks_review", task | dict(status="completed"), 1)
+    accounts.manage(store, accounts.Manage(action="trash", targets=targets, confirm=True))
+    assert not records.recent(store, "account")
+    assert records.find(store, "picks_simulation", "latest")["result"] == dict(removed="trash")
+    for t in targets:
+        t["revision"] += 1
+    accounts.manage(store, accounts.Manage(action="restore", targets=targets, confirm=True))
+    assert records.find(store, "account", second["id"])["status"] == "archived"
+    assert records.find(store, "picks_simulation", "latest")["result"] == dict(account=first["id"])

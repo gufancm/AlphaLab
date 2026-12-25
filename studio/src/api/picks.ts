@@ -1,4 +1,6 @@
-import { api } from "./studio";
+import type { Style } from "./styles";
+import type { TradingFees } from "./fees";
+import { api, ApiError } from "./studio";
 import { submit } from "./loop";
 export type Factor = "momentum" | "low_vol" | "reversal" | "quality";
 export const factors: Record<Factor, string> = {
@@ -77,11 +79,17 @@ export const updateStatus = (auto?: boolean) =>
 export type Channel = "simulation" | "interpret" | "review";
 export type SelectionMode = "rules" | "model" | "v7" | "compare";
 export const modeName = { rules: "纯规则", model: "原版 AI", v7: "V7 综合研判", compare: "三组对照" };
-export const affordable = (count: number) => Math.floor(10000 / (count * 1.0005 * 1.001)) / 100;
+export function affordable(count: number, fees: TradingFees = { fee_bps: 10 }) {
+  const budget = 10000 / count;
+  const gross = Math.min(budget / (1 + fees.fee_bps / 10000), budget - (fees.min_fee ?? 0));
+  return Math.floor(Math.max(0, gross) / 1.0005) / 100;
+}
 
 export type TaskInput =
   | {
       channel: "simulation";
+      fees: TradingFees;
+      style?: Style;
       count: number;
       mode: SelectionMode;
       snapshot: string;
@@ -92,6 +100,7 @@ export type TaskInput =
   | { channel: "interpret"; question: string; ai: boolean };
 export interface PickTask {
   run: string;
+  style?: Style;
   account?: string | null;
   status: "running" | "completed" | "failed";
   mode: SelectionMode;
@@ -101,25 +110,47 @@ export interface PickTask {
   started: string;
   finished: string | null;
   error: string | null;
-  result: { account?: string; strategy?: Screen["strategy"] } | null;
+  result: { account?: string; removed?: "trash" | "purge"; strategy?: Screen["strategy"] } | null;
 }
 export const readTask = (channel: Channel) => api<{ task: PickTask | null }>(base + "/tasks/" + channel);
-export const submitTask = (input: TaskInput) =>
-  api<{ task: PickTask }>(
-    base + "/tasks/" + input.channel,
-    input.channel === "simulation"
-      ? {
-          mode: input.mode,
-          count: input.count,
-          snapshot: input.snapshot,
-          max_price_fen: input.max_price_fen,
-          execution: input.execution,
-          confirm: true,
-        }
-      : input.channel === "review"
-        ? { account: input.account, revision: input.revision, confirm: true }
-        : { question: input.question, ai: input.ai },
+// Older servers reject unknown fields and already apply 10 bps per side with no minimum.
+// Never retry a submission or fall back to different rates after a rejection.
+async function submitBasket<T>(route: string, payload: object, fees: TradingFees): Promise<T> {
+  const defaults = fees.fee_bps === 10 && (fees.sell_fee_bps ?? fees.fee_bps) === 10 && (fees.min_fee ?? 0) === 0;
+  try {
+    return await api<T>(base + route, { ...payload, ...(defaults ? {} : fees), confirm: true });
+  } catch (error) {
+    if (
+      !defaults &&
+      error instanceof ApiError &&
+      error.status === 422 &&
+      ["请检查模拟模式、行情日期和每股价格上限。", "请选择1至10只股票并确认模拟。"].includes(error.message)
+    ) {
+      throw new ApiError("当前后台未识别自定义手续费。请更新并重启 AlphaLab 后台，再刷新页面。未提交模拟。", 422);
+    }
+    throw error;
+  }
+}
+
+export function submitTask(input: TaskInput) {
+  const route = "/tasks/" + input.channel;
+  if (input.channel === "simulation") {
+    const { mode, count, snapshot, max_price_fen, execution } = input;
+    const style = mode === "v7" || mode === "compare" ? input.style : undefined;
+    const profile = style && style !== "classic" ? { style } : {};
+    return submitBasket<{ task: PickTask }>(
+      route,
+      { mode, count, snapshot, max_price_fen, execution, ...profile },
+      input.fees,
+    );
+  }
+  return api<{ task: PickTask }>(
+    base + route,
+    input.channel === "review"
+      ? { account: input.account, revision: input.revision, confirm: true }
+      : { question: input.question, ai: input.ai },
   );
+}
 export const strategyText = (plan: Screen["strategy"]) =>
   "近" + plan.window + "日" + plan.factors.map((f) => factors[f]).join("、") + "的" + plan.count + "只股票";
 export const elapsed = (task: PickTask, now: number) =>
@@ -158,8 +189,8 @@ export function priceLimit(text: string): number | undefined | null {
   return fen > 0 ? fen : null;
 }
 
-export const manual = (snapshot: string, symbols: string[]) =>
-  api<{ id: string }>(base + "/manual", { snapshot, symbols, confirm: true });
+export const manual = (snapshot: string, symbols: string[], fees: TradingFees) =>
+  submitBasket<{ id: string }>("/manual", { snapshot, symbols }, fees);
 export function defaultEntry(now: Date): "now" | "close" {
   const china = new Date(now.getTime() + 8 * 3600000);
   const minute = china.getUTCHours() * 60 + china.getUTCMinutes();

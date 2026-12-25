@@ -14,16 +14,15 @@ from rdagent.log.server.loop.store import Conflict, Store
 from rdagent.log.server.screener import prices as cash_prices
 from rdagent.log.server.team.plans import Contract, Plan, ResearchError
 
-from . import records, spot
+from . import fees, records, spot
 
 DEFAULT_CAPITAL = 10_000.0
 
 
-class Account(Contract):
+class Account(fees.FeeSchedule):
     job: str = Field(pattern=r"^[0-9a-f]{32}$")
     capital: float = Field(default=DEFAULT_CAPITAL, ge=10000, le=100000000, allow_inf_nan=False)
     size: int = Field(ge=1, le=30)
-    fee_bps: int = Field(ge=0, le=100)
     slip_bps: int = Field(ge=0, le=100)
     limit_pct: int = Field(ge=5, le=30)
     stop_pct: int = Field(ge=1, le=60)
@@ -155,27 +154,28 @@ def transact(
             reason = "含滑点价格超上限"
     sign = 1 if side == "buy" else -1
     price = mid * (1 + sign * cfg["slip_bps"] / 10000)
-    rate = cfg["fee_bps"] / 10000
     units = 0
     if not reason:
         if side == "buy":
-            capacity = min(budget, state["cash"]) / (price * (1 + rate))
+            capacity = fees.buying_power(cfg, min(budget, state["cash"])) / price
             units = int(capacity * 1_000_000) / 1_000_000 if state.get("selection") else int(capacity // 100) * 100
             if not units:
                 reason = "不足一手"
         else:
             units = state["positions"][symbol]["units"]
     fee = 0.0
+    realized = None
     if reason:
         state["blocked"] += 1
     else:
-        fee = price * units * rate
+        fee = fees.charge(cfg, side, price * units)
         state["fees"] += fee
         state["cash"] -= sign * price * units + fee
         if side == "buy":
-            state["positions"][symbol] = dict(units=units, mark=mid, cost=price * (1 + rate))
+            state["positions"][symbol] = dict(units=units, mark=mid, cost=price + fee / units)
         else:
-            del state["positions"][symbol]
+            position = state["positions"].pop(symbol)
+            realized = price * units - fee - position["cost"] * units
     state["order_count"] += 1
     state["orders"].append(
         dict(
@@ -187,6 +187,7 @@ def transact(
             close_fen=close_fen,
             fee=fee,
             reason=reason,
+            **({"realized": realized} if realized is not None else {}),
         )
     )
 

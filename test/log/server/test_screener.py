@@ -621,6 +621,137 @@ def test_v7_compare_review_and_exit(client: FlaskClient, tmp_path: Path, monkeyp
     assert estimate["realized"] == pytest.approx(expected)
     assert estimate["equity"] == pytest.approx(10000 + expected + estimate["floating"])
     assert calls == ["portfolio_v7", "select_n", "exit_v7"]
+    sibling = book["selection"]["group"]["B"]
+    manage = "/studio/pilot/accounts/manage"
+    request = dict(action="trash", targets=[dict(id=sibling, revision=1)], confirm=True)
+    assert client.post(manage, json=request).status_code == 200
+    assert [a["arm"] for a in client.get(url + "?estimate=1").get_json()["comparison"]] == ["A", "C"]
+    request["targets"][0]["revision"] = 2
+    assert client.post(manage, json=request | dict(action="restore")).status_code == 200
+    assert len(client.get(url + "?estimate=1").get_json()["comparison"]) == 3
+
+
+@pytest.mark.parametrize("fees", [{}, dict(fee_bps=2.5, sell_fee_bps=0, min_fee=5)])
+def test_v7_submission_with_optional_fees(
+    client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fees: dict
+) -> None:
+    root, frame, snap = basket_panel(tmp_path, 12)
+    nominal.save(root, snap["end"], dict.fromkeys(frame, 10.0))
+    calls = mock_desk(monkeypatch)
+    body = dict(snapshot=snap["id"], mode="v7", count=5, max_price_fen=2000, execution="close", confirm=True)
+    path = BASE + "/tasks/simulation"
+    assert client.post(path, json=body | fees).status_code == 202
+    for _ in range(250):
+        task = client.get(path).get_json()["task"]
+        if task["status"] != "running":
+            break
+        threading.Event().wait(0.02)
+    assert task["status"] == "completed" and calls == ["portfolio_v7"]
+    book = client.get("/studio/pilot/accounts/" + task["result"]["account"]).get_json()
+    cfg = book["config"]
+    assert cfg["fee_bps"] == fees.get("fee_bps", 10)
+    assert cfg["sell_fee_bps"] == fees.get("sell_fee_bps")
+    assert cfg["min_fee"] == fees.get("min_fee", 0)
+
+
+def test_strategy_previews(client: FlaskClient, tmp_path: Path) -> None:
+    root, frame, snap = basket_panel(tmp_path, 12)
+    nominal.save(root, snap["end"], dict.fromkeys(frame, 10.0) | {"SH600011": 21.0})
+    path = sources.report_path(root, snap["end"])
+    reports = json.loads(path.read_bytes())
+    for i, row in enumerate(reports["rows"].values()):
+        row.update(roe=20 - i, growth=i - 1, revenue=2 * i)
+    reports["rows"]["SH600010"]["notice"] = "2027-01-01"
+    path.write_text(json.dumps(reports))
+    url = BASE + "/styles/preview"
+    params = dict(snapshot=snap["id"], count=5, max_price_fen=2000, mode="v7")
+
+    def preview(style: str) -> dict:
+        result = client.post(url, json=params | dict(style=style))
+        assert result.status_code == 200
+        return result.get_json()
+
+    assert client.post(url, json=params | dict(style="unknown")).status_code == 422
+    assert client.post(url, json=params | dict(style="growth", snapshot="0" * 64)).status_code == 409
+    quality = preview("quality")
+    assert quality["items"][0]["symbol"] == "SH600000"
+    assert quality["policy"]["eligible"] == 10
+    assert preview("growth")["policy"]["eligible"] == 8
+    policy = preview("adaptive")["policy"]
+    assert sum(policy["weights"].values()) == 100 and policy["weights"]["growth"] > policy["weights"]["quality"]
+    cache = root / "screener" / "valuations"
+    cache.mkdir()
+    file = cache / "SH600004.json"
+    file.write_text(json.dumps({"2027-01-01": 1, snap["end"]: -3}))
+    assert client.post(url, json=params | dict(style="value_momentum")).status_code == 422
+    file.write_text(json.dumps({"2027-01-01": 1, snap["end"]: 12}))
+    value = preview("value_momentum")
+    assert len(value["items"]) == 1 and value["items"][0]["close_pe"] == 12
+    assert client.get(BASE + "/tasks/simulation").get_json()["task"] is None
+    assert not client.get("/studio/pilot").get_json()["accounts"]
+
+
+def test_strategy_follows_decision(client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, frame, snap = basket_panel(tmp_path, 12)
+    nominal.save(root, snap["end"], dict.fromkeys(frame, 10.0))
+    calls = mock_desk(monkeypatch)
+    body = dict(snapshot=snap["id"], count=3, style="adaptive", mode="compare", confirm=True)
+    result = client.post(BASE + "/simulate", json=body).get_json()
+    assert calls == ["portfolio_v7", "select_n"]
+    url = "/studio/pilot/accounts/"
+    book = client.get(url + result["id"]).get_json()
+    for uid in book["selection"]["group"].values():
+        selection_data = client.get(url + uid).get_json()["selection"]
+        assert selection_data["policy"]["style"] == "adaptive"
+        assert selection_data["items"][0]["signals"]["quality"] > 0
+    assert book["selection"]["items"][0]["evidence"]["style_score"] > 0
+    assert client.post(BASE + "/simulate", json=body | dict(mode="rules")).status_code == 422
+
+
+def test_v7_fee_filter(client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, frame, snap = basket_panel(tmp_path, 12)
+    nominal.save(root, snap["end"], dict.fromkeys(frame, 19.98))
+    calls = mock_desk(monkeypatch)
+    body = dict(
+        snapshot=snap["id"], mode="compare", count=5, execution="close", confirm=True, fee_bps=0, sell_fee_bps=5
+    )
+    for override in [dict(min_fee=5), dict(fee_bps=-1), dict(sell_fee_bps=101), dict(min_fee=-1)]:
+        assert client.post(BASE + "/simulate", json=body | override).status_code == 422
+    assert not calls
+    result = client.post(BASE + "/simulate", json=body)
+    assert result.status_code == 200
+    accounts = client.get("/studio/pilot").get_json()["accounts"]
+    assert len(accounts) == 3
+    for account in accounts:
+        cfg = client.get("/studio/pilot/accounts/" + account["id"]).get_json()["config"]
+        assert cfg["fee_bps"] == 0 and cfg["sell_fee_bps"] == 5
+
+
+def test_manual_fees(client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, frame, snap = basket_panel(tmp_path, 12)
+    clock = datetime(2026, 12, 22, 10, tzinfo=CN_TZ)
+    monkeypatch.setattr(spot, "clock", lambda: clock)
+    code = "SH600000"
+    monkeypatch.setattr(spot, "quotes", lambda _: {code: spot.Quote(clock, 1000, 1000, 1100, 900)})
+    body = dict(snapshot=snap["id"], confirm=True, symbols=[code, "SH600001"], fee_bps=2.5, sell_fee_bps=20, min_fee=5)
+    result = client.post(BASE + "/manual", json=body)
+    url = "/studio/pilot/accounts/" + result.get_json()["id"]
+    book = client.get(url + "?estimate=1").get_json()
+    assert [o["fee"] for o in book["orders"]] == [5, 0]
+    assert book["estimate"]["floating"] == pytest.approx(-7)
+    assert book["estimate"]["equity"] == pytest.approx(9993)
+    frame.loc[pd.Timestamp("2026-12-22")] = frame.iloc[-1]
+    store_panel(root, frame, clock, "csi300", "test", frame.notna())
+    assert client.post(url, json=dict(action="sync", revision=1)).status_code == 200
+    clock += timedelta(days=1)
+    sold = client.post(url, json=dict(action="sell", symbol=code, revision=2)).get_json()
+    sell_fee = 4000 * 0.9995 * 0.002
+    assert sold["fees"] == pytest.approx(5 + sell_fee)
+    assert sold["orders"][-1]["realized"] == pytest.approx(-9 - sell_fee)
+    assert sold["cash"] == pytest.approx(10000 - 9 - sell_fee)
+    estimate = client.get(url + "?estimate=1").get_json()["estimate"]
+    assert estimate["equity"] == pytest.approx(sold["cash"])
+    assert estimate["realized"] == pytest.approx(estimate["equity"] - 10000)
 
 
 def test_v7_guardrails(client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

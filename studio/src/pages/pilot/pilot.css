@@ -53,7 +53,7 @@
   flex: 1 1 155px;
 }
 .pv .pv-stats {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
 }
 .pv-stats > div {
@@ -66,7 +66,7 @@
   background: #e7f3ed;
 }
 .pv .pv-stats strong {
-  font: 600 clamp(15px, 2cqi, 21px) / 1.6 var(--mm-mono);
+  font: 600 clamp(14px, 1.8cqi, 20px) / 1.6 var(--mm-mono);
   letter-spacing: -0.035em;
   overflow-wrap: anywhere;
 }
@@ -117,8 +117,23 @@
 .pv-flow small {
   display: block;
 }
+.pv .pv-stats [data-result="gain"] {
+  color: #b03a2d;
+}
+.pv .pv-stats [data-result="loss"] {
+  color: #137355;
+}
+@container research (max-width: 940px) {
+  .pv .pv-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container research (max-width: 560px) {
+  .pv .pv-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @container research (max-width: 800px) {
-  .pv .pv-stats,
   .pv-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

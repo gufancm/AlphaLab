@@ -165,9 +165,10 @@ def choose(context: dict, pool: list[dict], count: int) -> tuple[list[Pick], str
         dict(id=i, ranks=item["breakdown"], metrics=public_metrics(context["rows"][item["symbol"]]))
         for i, item in enumerate(pool, 1)
     ]
-    reply = models.client(config)(
-        "portfolio_v7", dict(count=count, asof=context["end"], market=context["market"], candidates=data)
-    )
+    payload = dict(count=count, asof=context["end"], market=context["market"], candidates=data)
+    if context.get("policy"):
+        payload["policy"] = context["policy"]
+    reply = models.client(config)("portfolio_v7", payload)
     try:
         picks = Decision.model_validate(reply).picks
         if len(picks) == count and len({p.id for p in picks}) == count and all(p.id <= len(pool) for p in picks):
@@ -201,7 +202,10 @@ def review(root: Path, book: dict, close: pd.DataFrame, active: pd.DataFrame) ->
             )
         )
     stamp = spot.clock().isoformat(timespec="seconds")
-    result = models.client(config)("exit_v7", dict(market=context["market"], asof=end, holdings=data))
+    payload = dict(market=context["market"], asof=end, holdings=data)
+    if book["selection"].get("policy"):
+        payload["entry_policy"] = book["selection"]["policy"]
+    result = models.client(config)("exit_v7", payload)
     try:
         decisions = Review.model_validate(result).reviews
     except ValidationError:

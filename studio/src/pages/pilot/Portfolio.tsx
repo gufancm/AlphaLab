@@ -1,3 +1,5 @@
+import { policyText } from "../../api/styles";
+import { exitEstimate } from "../../api/fees";
 import { useEffect, useRef, useState } from "react";
 import { money, pct, type Account, type Evidence } from "../../api/pilot";
 import { usePickTask } from "../picks/usePickTask";
@@ -10,6 +12,8 @@ const metric = (value?: number | null, unit = "") => (value == null ? "—" : va
 
 function Research({ data: e }: { data: Evidence }) {
   const lines = [
+    ["60 日涨幅", metric(e.ret60, "%")],
+    ["初筛收盘 PE", metric(e.close_pe)],
     ["行业 20 日", metric(e.industry20, "%")],
     ["个股 20 日", metric(e.ret20, "%")],
     ["日波动率", metric(e.vol20, "%")],
@@ -81,18 +85,20 @@ export function Portfolio({
   if (!basket) return null;
   return (
     <div className="pf">
+      {basket.policy && (
+        <p>
+          <b>建仓风格</b>　{policyText(basket.policy)} · 初筛 {basket.policy.eligible} 只
+        </p>
+      )}
       {estimate && (
         <div className="pf-summary">
-          <span>
-            总盈亏 <b>{delta(estimate.equity - book.config.capital)} 元</b>
-          </span>
           <span>
             持仓浮盈亏 <b>{delta(estimate.floating)} 元</b>
           </span>
           <span>
             已实现盈亏 <b>{delta(estimate.realized)} 元</b>
           </span>
-          <span>累计费用 {money(book.fees)} 元</span>
+          <small>浮盈亏已扣买入手续费，已实现盈亏已扣买入和卖出手续费。</small>
         </div>
       )}
       {estimate?.index_return != null && (
@@ -129,7 +135,10 @@ export function Portfolio({
               </button>
             ))}
           </div>
-          <small>点击切换账户。三组使用相同初始资金和候选池，实际成交数量可能不同。手动卖出或暂停也会影响比较。</small>
+          <small>
+            {book.comparison.length < 3 ? "仅显示仍在列表中的对照账户。" : ""}
+            点击切换账户。各组使用相同初始资金和候选池，实际成交数量可能不同。手动卖出或暂停也会影响比较。
+          </small>
         </section>
       )}
       <section>
@@ -171,6 +180,7 @@ export function Portfolio({
           const entry = book.orders.find((o) => o.side === "buy" && o.symbol === code);
           const view = last?.rows[code];
           const mark = pos && (estimate?.marks[code] ?? pos.mark);
+          const preview = pos && exitEstimate(book.config, mark * pos.units, pos.cost * pos.units);
           const locked = !!entry && entry.date >= (estimate?.market_day ?? entry.date);
           const available = estimate?.marks[code] != null && estimate.session && !locked && book.status === "active";
           return (
@@ -200,6 +210,12 @@ export function Portfolio({
               {view && pos && (
                 <small>　自复核以来收益率变化 {(100 * (mark / pos.cost - 1) - view.pnl).toFixed(2)} 个百分点</small>
               )}
+              {p.signals && (
+                <small>
+                  初筛分 {p.score?.toFixed(1)}　质量 {p.signals.quality?.toFixed(1) ?? "—"} · 成长{" "}
+                  {p.signals.growth?.toFixed(1) ?? "—"} · 价值动量 {p.signals.value_momentum?.toFixed(1) ?? "—"}
+                </small>
+              )}
               {p.reason && (
                 <p>
                   <b>入选依据</b>　{p.reason}
@@ -226,7 +242,10 @@ export function Portfolio({
                   {available ? (
                     confirm === code ? (
                       <>
-                        <span>按最新报价模拟卖出全部持仓，扣除费用和滑点。确认后无法撤销。</span>
+                        <span>
+                          全部卖出预计手续费 ¥{money(preview.fee)}，扣费后盈亏 {delta(preview.net)} 元。
+                          确认时按最新报价和滑点模拟成交，无法撤销。
+                        </span>
                         <button className="mm-btn" onClick={() => setConfirm("")}>
                           取消
                         </button>

@@ -65,6 +65,7 @@ def start(
     *,
     day: str | None = None,
     max_price_fen: int | None = None,
+    style: str | None = None,
     account: str | None = None,
 ) -> dict:
     with LOCK:
@@ -77,6 +78,7 @@ def start(
             mode=mode,
             day=day,
             max_price_fen=max_price_fen,
+            style=style,
             status="running",
             started=now(),
             stage="准备数据",
